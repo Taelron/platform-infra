@@ -61,7 +61,7 @@ openbao_config:
       max_ttl: 7776000
 
   # Everything in secret/ except the break-glass passwords, which only a
-  # person reads.
+  # person reads, and Keycloak's secrets, which each consumer reads alone.
   # The public gateway's certificate (step 5): names under shared.taelron.com,
   # reached only through HAProxy, which verifies it with the internal root CA.
   # Only the Issuer in namespace istio-gateways may use it (role
@@ -92,6 +92,14 @@ openbao_config:
           capabilities = ["deny"]
         }
         path "secret/metadata/break-glass/*" {
+          capabilities = ["deny"]
+        }
+        # Keycloak's admin and client secrets: only their own consumer reads
+        # each, through its namespaced SecretStore (roles keycloak-* below).
+        path "secret/data/keycloak/*" {
+          capabilities = ["deny"]
+        }
+        path "secret/metadata/keycloak/*" {
           capabilities = ["deny"]
         }
   - path: sys/policies/acl/cert-manager-shared
@@ -143,6 +151,66 @@ openbao_config:
       bound_service_account_namespaces: [istio-gateways]
       audience: vault://istio-gateways/openbao-public
       token_policies: [cert-manager-shared-public]
+      token_ttl: 3600
+
+  # Keycloak's secrets, one reader each (step 5): the shared policy above
+  # denies keycloak/*. Each consumer namespace has a SecretStore `openbao`
+  # with service account `openbao-reader` (audience openbao), whose role
+  # reads only that consumer's paths.
+  - path: sys/policies/acl/keycloak-keycloak
+    data:
+      policy: |
+        path "secret/data/keycloak/admin" {
+          capabilities = ["read"]
+        }
+        path "secret/data/keycloak/database" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-keycloak
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [keycloak]
+      audience: openbao
+      token_policies: [keycloak-keycloak]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-argocd
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/argocd" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-argocd
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [argocd]
+      audience: openbao
+      token_policies: [keycloak-argocd]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-kargo
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/kargo" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-kargo
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [kargo]
+      audience: openbao
+      token_policies: [keycloak-kargo]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-grafana
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/grafana" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-grafana
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [grafana]
+      audience: openbao
+      token_policies: [keycloak-grafana]
       token_ttl: 3600
 
 # The platform Keycloak (step 5): one confidential OIDC client per
