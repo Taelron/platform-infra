@@ -11,9 +11,8 @@ alloy_remote_enabled: true
 alloy_mimir_url: https://mimir.shared.int.taelron.com/api/v1/push
 alloy_loki_url: https://loki.shared.int.taelron.com/loki/api/v1/push
 
-# The internal root CA (Taelron Platform Root CA, to 2036, SHA-256
-# 57:07:F6:EA:...:98:09), a public certificate, in the role. Alloy trusts it
-# for these two endpoints only; the host's own trust store is unchanged.
+# The internal root CA (group_vars/all/pki.yml). Alloy trusts it for these
+# two endpoints only; the host's own trust store is unchanged.
 alloy_ca_file: /etc/alloy/taelron-platform-root-ca.pem
 
 # The host resolves through the AWS resolver, which does not know

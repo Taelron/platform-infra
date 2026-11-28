@@ -14,12 +14,17 @@ haproxy_routes:
   - name: shared
     domain: .shared.taelron.com
     server: "{{ clusters.shared.public_gateway }}:443"
+    # The gateway's certificate comes from OpenBao (PKI role <cluster>-public):
+    # HAProxy verifies it, and its name, with the internal root CA.
+    verify_internal_ca: true
   - name: test
     domain: .test.taelron.com
     server: "{{ clusters.test.public_gateway }}:443"
+    verify_internal_ca: true
   - name: demo
     domain: .demo.taelron.com
     server: "{{ clusters.demo.public_gateway }}:443"
+    verify_internal_ca: true
 
 # Rancher agents in the clusters reach Rancher on {{ rancher_address }}:443;
 # passed through over TCP to the k3s ingress, so they see Rancher's own
@@ -28,3 +33,6 @@ haproxy_rancher_agents_backend: 127.0.0.1:8443
 
 # Metrics for Alloy, on the loopback only.
 haproxy_metrics_bind: 127.0.0.1:8405
+
+# The internal root CA, for the routes with verify_internal_ca.
+haproxy_internal_ca_file: /etc/haproxy/taelron-platform-root-ca.pem

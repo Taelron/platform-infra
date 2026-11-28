@@ -38,6 +38,16 @@
     executable: /bin/bash
   notify: Reload haproxy
 
+- name: Copy the internal root CA, to verify the clusters' gateways
+  ansible.builtin.copy:
+    content: "{{ internal_root_ca_pem }}"
+    dest: "{{ haproxy_internal_ca_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload haproxy
+  ignore_errors: "{{ ansible_check_mode }}"
+
 - name: Write the HAProxy configuration
   ansible.builtin.template:
     src: haproxy.cfg.j2
