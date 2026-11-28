@@ -17,8 +17,9 @@
 # 4. openbao_config: each path read, and written when a field differs.
 # 5. Bootstrap secrets into KV: the Garage keys, ExternalDNS's BIND key,
 #    Grafana's database password and a generated admin password (written
-#    once), and Argo CD's break-glass password, after which
-#    argocd-initial-admin-secret is deleted.
+#    once), Keycloak's database password, admin and OIDC client secrets
+#    (generated once; Rancher's and AAP's also copied to SSM), and Argo CD's
+#    break-glass password, after which argocd-initial-admin-secret is deleted.
 #
 # The root token reaches bao on stdin, never in argv, a file or the log.
 - name: OpenBao, initialised and configured
@@ -338,6 +339,66 @@
                 openbao_kv_data:
                   admin-user: admin
                   admin-password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+
+            # The platform Keycloak (step 5): database, its admin, and one
+            # OIDC client secret per application.
+            - name: Keycloak's database password
+              ansible.builtin.include_tasks: tasks/openbao_kv.yml
+              vars:
+                openbao_kv_path: keycloak/database
+                openbao_kv_data:
+                  # PostgreSQL keycloak_platform on the host (decision 7).
+                  username: keycloak_platform
+                  password: "{{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/postgresql/keycloak_platform', region=core_secrets_region) }}"
+
+            # Keycloak's own admin in the master realm: the operator's
+            # bootstrap admin, used by the realm configuration Job and kept as
+            # break-glass (decision 5). Read through External Secrets, so not
+            # under break-glass/. Generated once.
+            - name: Keycloak's admin, generated once
+              ansible.builtin.include_tasks: tasks/openbao_kv.yml
+              vars:
+                openbao_kv_path: keycloak/admin
+                openbao_kv_only_if_missing: true
+                openbao_kv_data:
+                  username: admin
+                  password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+
+            - name: Keycloak client secrets, generated once
+              ansible.builtin.include_tasks: tasks/openbao_kv.yml
+              loop: "{{ openbao_keycloak_clients }}"
+              vars:
+                openbao_kv_path: keycloak/clients/{{ item }}
+                openbao_kv_only_if_missing: true
+                openbao_kv_data:
+                  client-id: "{{ item }}"
+                  client-secret: "{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
+
+            - name: Read the client secrets that go to SSM
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_auth + ['kv', 'get', '-mount=secret', '-field=client-secret', 'keycloak/clients/' ~ item] }}"
+                stdin: "{{ openbao_token }}"
+              loop: "{{ openbao_keycloak_ssm_clients }}"
+              register: openbao_ssm_clients
+              changed_when: false
+              check_mode: false
+              failed_when: openbao_ssm_clients.rc != 0 and not ansible_check_mode
+              no_log: true
+
+            - name: Copy them to SSM, for Rancher and AAP
+              community.aws.ssm_parameter:
+                name: "{{ core_secrets_prefix }}/keycloak/{{ item.item }}-client-secret"
+                value: "{{ item.stdout }}"
+                string_type: SecureString
+                region: "{{ core_secrets_region }}"
+                tags: "{{ openbao_ssm_tags }}"
+              loop: "{{ openbao_ssm_clients.results }}"
+              delegate_to: localhost
+              become: false
+              vars:
+                ansible_python_interpreter: "{{ ansible_playbook_python }}"
+              when: item.rc == 0
+              no_log: true
 
             - name: Read Argo CD's initial admin password, while its Secret exists
               ansible.builtin.command:

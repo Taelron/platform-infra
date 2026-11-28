@@ -62,6 +62,23 @@ openbao_config:
 
   # Everything in secret/ except the break-glass passwords, which only a
   # person reads.
+  # The public gateway's certificate (step 5): names under shared.taelron.com,
+  # reached only through HAProxy, which verifies it with the internal root CA.
+  # Only the Issuer in namespace istio-gateways may use it (role
+  # cert-manager-public below).
+  - path: pki_int/roles/shared-public
+    data:
+      allowed_domains: [shared.taelron.com]
+      allow_subdomains: true
+      allow_bare_domains: false
+      allow_localhost: false
+      allow_ip_sans: false
+      require_cn: false
+      key_type: any
+      key_bits: 0
+      ttl: 2592000
+      max_ttl: 7776000
+
   - path: sys/policies/acl/external-secrets
     data:
       policy: |
@@ -87,6 +104,16 @@ openbao_config:
           capabilities = ["create", "update"]
         }
 
+  - path: sys/policies/acl/cert-manager-shared-public
+    data:
+      policy: |
+        path "pki_int/sign/shared-public" {
+          capabilities = ["create", "update"]
+        }
+        path "pki_int/issue/shared-public" {
+          capabilities = ["create", "update"]
+        }
+
   # Each service account and audience is what its consumer in
   # platform-gitops uses:
   #   ClusterSecretStore `openbao`: serviceAccountRef
@@ -107,3 +134,20 @@ openbao_config:
       audience: vault://openbao
       token_policies: [cert-manager-shared]
       token_ttl: 3600
+  # Issuer `openbao-public` in namespace istio-gateways, service account
+  # istio-gateways/openbao-issuer-public; a namespaced Issuer asks for the
+  # audience vault://<namespace>/<issuer name>.
+  - path: auth/kubernetes/role/cert-manager-public
+    data:
+      bound_service_account_names: [openbao-issuer-public]
+      bound_service_account_namespaces: [istio-gateways]
+      audience: vault://istio-gateways/openbao-public
+      token_policies: [cert-manager-shared-public]
+      token_ttl: 3600
+
+# The platform Keycloak (step 5): one confidential OIDC client per
+# application, its secret generated once into secret/keycloak/clients/<name>.
+# Rancher (mgmt) and AAP (host) have no External Secrets: theirs are also
+# copied to SSM keycloak/<name>-client-secret (decision 30).
+openbao_keycloak_clients: [argocd, kargo, grafana, openbao, rancher, aap]
+openbao_keycloak_ssm_clients: [rancher, aap]
