@@ -61,7 +61,24 @@ openbao_config:
       max_ttl: 7776000
 
   # Everything in secret/ except the break-glass passwords, which only a
-  # person reads.
+  # person reads, and Keycloak's secrets, which each consumer reads alone.
+  # The public gateway's certificate (step 5): names under shared.taelron.com,
+  # reached only through HAProxy, which verifies it with the internal root CA.
+  # Only the Issuer in namespace istio-gateways may use it (role
+  # cert-manager-public below).
+  - path: pki_int/roles/shared-public
+    data:
+      allowed_domains: [shared.taelron.com]
+      allow_subdomains: true
+      allow_bare_domains: false
+      allow_localhost: false
+      allow_ip_sans: false
+      require_cn: false
+      key_type: any
+      key_bits: 0
+      ttl: 2592000
+      max_ttl: 7776000
+
   - path: sys/policies/acl/external-secrets
     data:
       policy: |
@@ -77,6 +94,14 @@ openbao_config:
         path "secret/metadata/break-glass/*" {
           capabilities = ["deny"]
         }
+        # Keycloak's admin and client secrets: only their own consumer reads
+        # each, through its namespaced SecretStore (roles keycloak-* below).
+        path "secret/data/keycloak/*" {
+          capabilities = ["deny"]
+        }
+        path "secret/metadata/keycloak/*" {
+          capabilities = ["deny"]
+        }
   - path: sys/policies/acl/cert-manager-shared
     data:
       policy: |
@@ -84,6 +109,16 @@ openbao_config:
           capabilities = ["create", "update"]
         }
         path "pki_int/issue/shared" {
+          capabilities = ["create", "update"]
+        }
+
+  - path: sys/policies/acl/cert-manager-shared-public
+    data:
+      policy: |
+        path "pki_int/sign/shared-public" {
+          capabilities = ["create", "update"]
+        }
+        path "pki_int/issue/shared-public" {
           capabilities = ["create", "update"]
         }
 
@@ -107,3 +142,80 @@ openbao_config:
       audience: vault://openbao
       token_policies: [cert-manager-shared]
       token_ttl: 3600
+  # Issuer `openbao-public` in namespace istio-gateways, service account
+  # istio-gateways/openbao-issuer-public; a namespaced Issuer asks for the
+  # audience vault://<namespace>/<issuer name>.
+  - path: auth/kubernetes/role/cert-manager-public
+    data:
+      bound_service_account_names: [openbao-issuer-public]
+      bound_service_account_namespaces: [istio-gateways]
+      audience: vault://istio-gateways/openbao-public
+      token_policies: [cert-manager-shared-public]
+      token_ttl: 3600
+
+  # Keycloak's secrets, one reader each (step 5): the shared policy above
+  # denies keycloak/*. Each consumer namespace has a SecretStore `openbao`
+  # with service account `openbao-reader` (audience openbao), whose role
+  # reads only that consumer's paths.
+  - path: sys/policies/acl/keycloak-keycloak
+    data:
+      policy: |
+        path "secret/data/keycloak/admin" {
+          capabilities = ["read"]
+        }
+        path "secret/data/keycloak/database" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-keycloak
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [keycloak]
+      audience: openbao
+      token_policies: [keycloak-keycloak]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-argocd
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/argocd" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-argocd
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [argocd]
+      audience: openbao
+      token_policies: [keycloak-argocd]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-kargo
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/kargo" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-kargo
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [kargo]
+      audience: openbao
+      token_policies: [keycloak-kargo]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-grafana
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/grafana" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-grafana
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [grafana]
+      audience: openbao
+      token_policies: [keycloak-grafana]
+      token_ttl: 3600
+
+# The platform Keycloak (step 5): one confidential OIDC client per
+# application, its secret generated once into secret/keycloak/clients/<name>.
+# Rancher (mgmt) and AAP (host) have no External Secrets: theirs are also
+# copied to SSM keycloak/<name>-client-secret (decision 30).
+openbao_keycloak_clients: [argocd, kargo, grafana, openbao, rancher, aap]
+openbao_keycloak_ssm_clients: [rancher, aap]
