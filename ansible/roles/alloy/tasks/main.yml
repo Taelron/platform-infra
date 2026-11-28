@@ -43,7 +43,7 @@
 
 - name: Copy the internal root CA for Alloy
   ansible.builtin.copy:
-    src: taelron-platform-root-ca.pem
+    content: "{{ internal_root_ca_pem }}"
     dest: "{{ alloy_ca_file }}"
     owner: root
     group: alloy
