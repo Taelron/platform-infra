@@ -75,7 +75,7 @@
 - name: Give Alloy the capabilities Beyla's network flows need
   ansible.builtin.copy:
     content: |
-      # {{ ansible_managed }} (role alloy, alloy_beyla_capabilities)
+      # Managed by Ansible, role alloy (alloy_beyla_capabilities).
       [Service]
       AmbientCapabilities={{ alloy_beyla_capabilities | join(' ') }}
     dest: /etc/systemd/system/alloy.service.d/beyla.conf
