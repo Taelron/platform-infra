@@ -12,9 +12,59 @@ logging {
 
 prometheus.exporter.unix "host" { }
 
+// What uses the host, per service and per VM (capacity dashboards, PO
+// decision of 4 December 2026, TAE-139). The first matcher a process meets
+// names its group; children count with their parent. qemu's guest= is the
+// libvirt domain, so each cluster node is its own group, vm:<domain>.
+{% raw %}
+prometheus.exporter.process "services" {
+  track_children    = true
+  recheck_on_scrape = true
+
+  matcher {
+    name    = "vm:{{.Matches.vm}}"
+    comm    = ["qemu-kvm"]
+    cmdline = ["guest=(?P<vm>[^,]+)"]
+  }
+  matcher {
+    name = "postgresql"
+    comm = ["postgres", "postmaster"]
+  }
+  matcher {
+    name = "garage"
+    comm = ["garage"]
+  }
+  matcher {
+    name = "k3s"
+    comm = ["k3s-server"]
+  }
+  // The mgmt cluster's pods, Rancher among them: each shim and its container.
+  matcher {
+    name = "k3s-pods"
+    comm = ["containerd-shim", "containerd-shim-runc-v2"]
+  }
+  // AAP's containers (rootless Podman as user aap): each conmon and its container.
+  matcher {
+    name = "aap"
+    comm = ["conmon"]
+  }
+  // Everything else, per user (haproxy, named, alloy, libvirt, root...).
+  matcher {
+    name    = "user:{{.Username}}"
+    cmdline = [".+"]
+  }
+}
+{% endraw %}
+
 {% if alloy_remote_enabled %}
 prometheus.scrape "host" {
   targets         = prometheus.exporter.unix.host.targets
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "60s"
+}
+
+prometheus.scrape "process" {
+  targets         = prometheus.exporter.process.services.targets
   forward_to      = [prometheus.remote_write.mimir.receiver]
   scrape_interval = "60s"
 }
