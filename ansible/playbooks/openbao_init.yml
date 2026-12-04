@@ -20,8 +20,15 @@
 #    once), Keycloak's database password, admin and OIDC client secrets
 #    (generated once; Rancher's and AAP's also copied to SSM), and Argo CD's
 #    break-glass password, after which argocd-initial-admin-secret is deleted.
+# 6. Sign-in through the platform Keycloak: auth/oidc with OpenBao's client
+#    secret, and an alias for each Keycloak group (openbao_oidc_groups).
 #
-# The root token reaches bao on stdin, never in argv, a file or the log.
+# No standing root token (PO decision of 4 December 2026, TAE-139): each run
+# generates one from the recovery key in SSM, on the listener inside the pod
+# (127.0.0.1:8210), and revokes it at the end. The root token `operator init`
+# writes to SSM is revoked and its parameter deleted once a run has succeeded.
+# The root token and the recovery key reach bao on stdin, never in argv, a
+# file or the log.
 - name: OpenBao, initialised and configured
   hosts: host
   become: true
@@ -41,6 +48,19 @@
     openbao_bao_auth: >-
       {{ openbao_kubectl + ['-n', 'openbao', 'exec', '-i', 'openbao-0', '--',
          'sh', '-c', 'read -r BAO_TOKEN; export BAO_TOKEN; exec bao "$@"', 'bao'] }}
+    # bao on the listener inside the pod (127.0.0.1:8210, platform-gitops
+    # shared/openbao), the only one where a root token can be generated from
+    # the recovery key (PO decision of 4 December 2026: no standing root token).
+    openbao_bao_local: >-
+      {{ openbao_kubectl + ['-n', 'openbao', 'exec', '-i', 'openbao-0', '--',
+         'env', 'BAO_ADDR=http://127.0.0.1:8210', 'bao'] }}
+    openbao_genroot_url: http://127.0.0.1:8210/v1/sys/generate-root
+    # The recovery key on stdin, into the request body by printf (a shell
+    # builtin), never in an argument; $1 the nonce, $2 the URL.
+    openbao_genroot_update_sh: |
+      read -r KEY
+      printf '{"key":"%s","nonce":"%s"}' "$KEY" "$1" \
+        | wget -q -O - --header "Content-Type: application/json" --post-file=/dev/stdin "$2"
   tasks:
     - name: Refuse a cluster that is not listed
       ansible.builtin.assert:
@@ -185,9 +205,107 @@
                 fail_msg: OpenBao is still sealed after 2 minutes; see openbao-0's log.
                 quiet: true
 
-            - name: Read the root token from SSM
+            # A root token for this run only, from the recovery key in SSM;
+            # revoked at the end (always:, below). Also in check mode: there
+            # is no other way to read OpenBao's state. bao's own
+            # `operator generate-root` calls sys/generate-root-token/*, which
+            # needs a token; the unauthenticated sys/generate-root/* endpoints
+            # answer only on 127.0.0.1:8210, so they are called with wget.
+            - name: Read whether a root generation is in progress
+              ansible.builtin.command:
+                argv: "{{ openbao_kubectl + ['-n', 'openbao', 'exec', 'openbao-0', '--', 'wget', '-q', '-O', '-', openbao_genroot_url ~ '/attempt'] }}"
+              register: openbao_genroot_status
+              changed_when: false
+              check_mode: false
+
+            - name: Cancel a root generation left over by a failed run
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_local + ['delete', 'sys/generate-root/attempt'] }}"
+              when: (openbao_genroot_status.stdout | from_json).started
+              changed_when: true
+              check_mode: false
+
+            - name: Start a root generation
+              ansible.builtin.command:
+                argv: >-
+                  {{ openbao_kubectl + ['-n', 'openbao', 'exec', 'openbao-0', '--', 'wget', '-q', '-O', '-',
+                     '--header', 'Content-Type: application/json', '--post-data', '{}', openbao_genroot_url ~ '/attempt'] }}
+              register: openbao_genroot_init
+              changed_when: false
+              check_mode: false
+              no_log: true
+
+            - name: Give it the recovery key, on stdin
+              ansible.builtin.command:
+                argv: >-
+                  {{ openbao_kubectl + ['-n', 'openbao', 'exec', '-i', 'openbao-0', '--', 'sh', '-c',
+                     openbao_genroot_update_sh, 'sh',
+                     (openbao_genroot_init.stdout | from_json).nonce, openbao_genroot_url ~ '/update'] }}
+                stdin: "{{ lookup('amazon.aws.ssm_parameter', openbao_ssm_recovery_key, region=core_secrets_region) }}"
+              register: openbao_genroot_key
+              changed_when: false
+              check_mode: false
+              failed_when: >-
+                openbao_genroot_key.rc != 0
+                or not (openbao_genroot_key.stdout | from_json).complete
+              no_log: true
+
+            - name: Keep the encoded token and the one-time password
               ansible.builtin.set_fact:
-                openbao_token: "{{ lookup('amazon.aws.ssm_parameter', openbao_ssm_root_token, region=core_secrets_region) }}"
+                openbao_genroot_otp: "{{ (openbao_genroot_init.stdout | from_json).otp | default('', true) }}"
+                openbao_genroot_encoded: >-
+                  {{ (openbao_genroot_key.stdout | from_json).encoded_token | default('', true)
+                     or (openbao_genroot_key.stdout | from_json).encoded_root_token | default('', true) }}
+              no_log: true
+
+            - name: Check both came back (field names and lengths only)
+              ansible.builtin.assert:
+                that:
+                  - openbao_genroot_otp | length > 0
+                  - openbao_genroot_encoded | length > 0
+                fail_msg: >-
+                  Root generation returned no usable value: start fields
+                  {{ (openbao_genroot_init.stdout | from_json).keys() | list }}, otp length
+                  {{ openbao_genroot_otp | length }}; update fields
+                  {{ (openbao_genroot_key.stdout | from_json).keys() | list }}, encoded length
+                  {{ openbao_genroot_encoded | length }}. A root token may exist undecoded:
+                  revoke root tokens created now, other than any known one.
+                quiet: true
+
+            # As bao decodes it (sdk/helper/roottoken): base64 without padding,
+            # XORed with the one-time password. On the RHEL box, both on stdin.
+            - name: Decode the root token
+              ansible.builtin.command:
+                argv:
+                  - "{{ ansible_playbook_python }}"
+                  - -c
+                  - |
+                    import base64, sys
+                    otp, enc = sys.stdin.read().split()
+                    raw = base64.b64decode(enc + "=" * (-len(enc) % 4))
+                    sys.stdout.write(bytes(a ^ b for a, b in zip(raw, otp.encode())).decode())
+                stdin: "{{ openbao_genroot_otp ~ '\n' ~ openbao_genroot_encoded }}"
+              delegate_to: localhost
+              become: false
+              vars:
+                ansible_python_interpreter: "{{ ansible_playbook_python }}"
+              register: openbao_genroot_token
+              changed_when: false
+              failed_when: false
+              check_mode: false
+              no_log: true
+
+            - name: Check the decoding worked (Python's error only, no value)
+              ansible.builtin.assert:
+                that: openbao_genroot_token.rc == 0 and openbao_genroot_token.stdout | length > 0
+                fail_msg: >-
+                  Decoding failed: {{ openbao_genroot_token.stderr_lines | default([]) | last | default('no output') }}.
+                  A root token exists undecoded: revoke root tokens created now, other than any known one.
+                quiet: true
+
+            - name: Keep it for this run
+              ansible.builtin.set_fact:
+                openbao_token: "{{ openbao_genroot_token.stdout | trim }}"
               no_log: true
 
             # Mounts and auth methods
@@ -400,6 +518,83 @@
               when: item.rc == 0
               no_log: true
 
+            # Sign-in through the platform Keycloak (decision 5): auth/oidc's
+            # configuration holds the client secret, which OpenBao never
+            # returns, so it is written apart from openbao_config, when a
+            # returned field differs. The role and the groups are in
+            # openbao_config; each group gets its alias here, which needs the
+            # oidc mount's accessor.
+            - name: Read the OIDC configuration
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_auth + ['read', '-format=json', 'auth/oidc/config'] }}"
+                stdin: "{{ openbao_token }}"
+              register: openbao_oidc_now
+              changed_when: false
+              check_mode: false
+              failed_when: openbao_oidc_now.rc not in [0, 2] and not ansible_check_mode
+              no_log: true
+
+            - name: Write the OIDC configuration, with OpenBao's client secret
+              when: >-
+                openbao_oidc_now.rc != 0
+                or ((openbao_oidc_now.stdout | from_json).data | dict2items
+                    | selectattr('key', 'in', openbao_oidc_config | list) | items2dict) != openbao_oidc_config
+              block:
+                - name: Read OpenBao's client secret
+                  ansible.builtin.command:
+                    argv: "{{ openbao_bao_auth + ['kv', 'get', '-mount=secret', '-field=client-secret', 'keycloak/clients/openbao'] }}"
+                    stdin: "{{ openbao_token }}"
+                  register: openbao_oidc_secret
+                  changed_when: false
+                  check_mode: false
+                  no_log: true
+
+                - name: Write auth/oidc/config
+                  ansible.builtin.command:
+                    argv: "{{ openbao_bao_auth + ['write', 'auth/oidc/config', '-'] }}"
+                    stdin: >-
+                      {{ openbao_token ~ '\n'
+                         ~ (openbao_oidc_config | combine({'oidc_client_secret': openbao_oidc_secret.stdout}) | to_json) }}
+                  changed_when: true
+                  no_log: true
+
+            - name: Read the oidc mount's accessor
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_auth + ['read', '-format=json', 'sys/auth/oidc'] }}"
+                stdin: "{{ openbao_token }}"
+              register: openbao_oidc_mount
+              changed_when: false
+              check_mode: false
+              failed_when: openbao_oidc_mount.rc not in [0, 2] and not ansible_check_mode
+              no_log: true
+
+            - name: Read each Keycloak group
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_auth + ['read', '-format=json', 'identity/group/name/' ~ item] }}"
+                stdin: "{{ openbao_token }}"
+              loop: "{{ openbao_oidc_groups }}"
+              register: openbao_oidc_group_now
+              changed_when: false
+              check_mode: false
+              failed_when: openbao_oidc_group_now.rc not in [0, 2] and not ansible_check_mode
+              no_log: true
+
+            - name: Give each group its alias, the Keycloak group of the same name
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_auth + ['write', 'identity/group-alias', '-'] }}"
+                stdin: >-
+                  {{ openbao_token ~ '\n' ~ ({'name': item.item,
+                     'mount_accessor': (openbao_oidc_mount.stdout | from_json).data.accessor,
+                     'canonical_id': (item.stdout | from_json).data.id} | to_json) }}
+              loop: "{{ openbao_oidc_group_now.results }}"
+              loop_control:
+                label: "{{ item.item }}"
+              when: >-
+                item.rc == 0 and openbao_oidc_mount.rc == 0
+                and (item.stdout | from_json).data.alias.name | default('') != item.item
+              changed_when: true
+              no_log: true
+
             - name: Read Argo CD's initial admin password, while its Secret exists
               ansible.builtin.command:
                 argv: >-
@@ -442,6 +637,48 @@
                   ansible.builtin.command:
                     argv: "{{ openbao_kubectl + ['-n', 'argocd', 'delete', 'secret', 'argocd-initial-admin-secret'] }}"
                   changed_when: true
+
+            # No standing root token (PO decision of 4 December 2026): the
+            # one `operator init` wrote to SSM is revoked, then its parameter
+            # deleted. Only after the configuration above has succeeded with
+            # this run's token, so a root token can always be had: this
+            # run's, or one generated from the recovery key.
+            - name: Read the stored root token, if any
+              ansible.builtin.set_fact:
+                openbao_stored_root: >-
+                  {{ lookup('amazon.aws.ssm_parameter', openbao_ssm_root_token,
+                            region=core_secrets_region, on_missing='skip') | default('', true) }}
+              no_log: true
+
+            - name: Revoke the stored root token, and delete it from SSM
+              when: openbao_stored_root | length > 0
+              block:
+                - name: Revoke the stored root token
+                  ansible.builtin.command:
+                    argv: "{{ openbao_bao_auth + ['write', 'auth/token/revoke', '-'] }}"
+                    stdin: "{{ openbao_token ~ '\n' ~ ({'token': openbao_stored_root} | to_json) }}"
+                  changed_when: true
+                  no_log: true
+
+                - name: Delete the stored root token from SSM
+                  community.aws.ssm_parameter:
+                    name: "{{ openbao_ssm_root_token }}"
+                    state: absent
+                    region: "{{ core_secrets_region }}"
+                  delegate_to: localhost
+                  become: false
+                  vars:
+                    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+          always:
+            - name: Revoke this run's root token
+              ansible.builtin.command:
+                argv: "{{ openbao_bao_auth + ['token', 'revoke', '-self'] }}"
+                stdin: "{{ openbao_token }}"
+              when: openbao_token is defined
+              changed_when: false
+              check_mode: false
+              no_log: true
 
       always:
         - name: Remove the kubeconfig
