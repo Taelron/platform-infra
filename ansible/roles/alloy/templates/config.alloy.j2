@@ -38,17 +38,13 @@ prometheus.exporter.process "services" {
     name = "k3s"
     comm = ["k3s-server"]
   }
-  // The mgmt cluster's pods, Rancher among them: each shim and its container.
-  matcher {
-    name = "k3s-pods"
-    comm = ["containerd-shim", "containerd-shim-runc-v2"]
-  }
-  // AAP's containers (rootless Podman as user aap): each conmon and its container.
-  matcher {
-    name = "aap"
-    comm = ["conmon"]
-  }
-  // Everything else, per user (haproxy, named, alloy, libvirt, root...).
+  // Everything else, per user. Containers are not children of their shim
+  // or conmon here (measured on 4 December 2026), so they count by user:
+  //   user:aap    AAP, all its containers (rootless Podman)
+  //   user:root   the mgmt cluster's root pods, Rancher among them
+  //   user:65532  the mgmt pods running as nonroot (Turtles, Cluster API)
+  //   user:caplv  CAPLV's sessions to libvirt
+  //   and haproxy, named, alloy, chrony, dnsmasq...
   matcher {
     name    = "user:{{.Username}}"
     cmdline = [".+"]
