@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# bind_exporter {{ bind_exporter_version }}: BIND's statistics channel
+# ({{ bind_statistics_address }}:{{ bind_statistics_port }}) as Prometheus metrics, scraped by Alloy.
+[Unit]
+Description=Prometheus exporter for BIND
+After=network-online.target named.service
+Wants=network-online.target
+
+[Service]
+User=alloy
+Group=alloy
+ExecStart=/usr/local/bin/bind_exporter \
+  --bind.stats-url=http://{{ bind_statistics_address }}:{{ bind_statistics_port }} \
+  --web.listen-address={{ bind_exporter_listen }}
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

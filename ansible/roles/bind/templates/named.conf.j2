@@ -40,6 +40,11 @@ options {
   version none;
 };
 
+// Statistics for bind_exporter (role alloy), on the loopback only.
+statistics-channels {
+  inet {{ bind_statistics_address }} port {{ bind_statistics_port }} allow { 127.0.0.1; };
+};
+
 logging {
   channel default_log {
     syslog daemon;

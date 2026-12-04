@@ -2,6 +2,8 @@
 # TYPE    DATABASE  USER      ADDRESS   METHOD
 # The postgres superuser only through the local socket, as the postgres user.
 local     all       postgres            peer
+# The host's Alloy, through the local socket, as the OS user of the same name.
+local     postgres  {{ postgresql_monitor_role }}               peer
 
 {% for d in postgresql_databases + postgresql_reader_roles %}
 {% set db = d.database | default(d.name) %}
