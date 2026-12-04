@@ -156,7 +156,9 @@ openbao_config:
   # Keycloak's secrets, one reader each (step 5): the shared policy above
   # denies keycloak/*. Each consumer namespace has a SecretStore `openbao`
   # with service account `openbao-reader` (audience openbao), whose role
-  # reads only that consumer's paths.
+  # reads only that consumer's paths. Keycloak's own reader also reads every
+  # client secret: the realm Job (keycloak-config-cli, in namespace keycloak)
+  # sets each client's secret to the value its application reads.
   - path: sys/policies/acl/keycloak-keycloak
     data:
       policy: |
@@ -164,6 +166,9 @@ openbao_config:
           capabilities = ["read"]
         }
         path "secret/data/keycloak/database" {
+          capabilities = ["read"]
+        }
+        path "secret/data/keycloak/clients/*" {
           capabilities = ["read"]
         }
   - path: auth/kubernetes/role/keycloak-keycloak
