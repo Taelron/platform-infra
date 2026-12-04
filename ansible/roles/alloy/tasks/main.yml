@@ -1,4 +1,12 @@
 ---
+- name: Create Alloy's systemd drop-in folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/alloy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Copy Grafana's RPM signing key
   ansible.builtin.copy:
     src: grafana-rpm.key
@@ -61,6 +69,21 @@
       {{ h.address }} {{ h.name }}
       {% endfor %}
     state: "{{ 'present' if alloy_remote_enabled else 'absent' }}"
+
+# Beyla (eBPF network flows) runs as Alloy's child process and inherits
+# these as ambient capabilities; Alloy itself stays user alloy.
+- name: Give Alloy the capabilities Beyla's network flows need
+  ansible.builtin.copy:
+    content: |
+      # {{ ansible_managed }} (role alloy, alloy_beyla_capabilities)
+      [Service]
+      AmbientCapabilities={{ alloy_beyla_capabilities | join(' ') }}
+    dest: /etc/systemd/system/alloy.service.d/beyla.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: alloy_beyla_enabled
+  notify: Restart alloy
 
 - name: Write the Alloy configuration
   ansible.builtin.template:

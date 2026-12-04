@@ -65,6 +65,37 @@ prometheus.scrape "process" {
   scrape_interval = "60s"
 }
 
+{% if alloy_beyla_enabled %}
+// Network flows (Beyla, eBPF): bytes by source and destination address and
+// zone (alloy_beyla_cidrs), for the host and KVM topology. No ports: they
+// would multiply the series.
+beyla.ebpf "network" {
+  metrics {
+    features = ["network"]
+    network {
+      interfaces = {{ alloy_beyla_interfaces | to_json }}
+      cidrs      = {{ alloy_beyla_cidrs | to_json }}
+    }
+  }
+  attributes {
+    // The host is not a Kubernetes node for Beyla.
+    kubernetes {
+      enable = "false"
+    }
+    select {
+      attr    = "beyla_network_flow_bytes"
+      include = ["src.address", "dst.address", "src.cidr", "dst.cidr", "transport"]
+    }
+  }
+}
+
+prometheus.scrape "beyla" {
+  targets         = beyla.ebpf.network.targets
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "60s"
+}
+
+{% endif %}
 prometheus.scrape "haproxy" {
   targets         = [{"__address__" = "{{ haproxy_metrics_bind }}", "job" = "haproxy"}]
   forward_to      = [prometheus.remote_write.mimir.receiver]

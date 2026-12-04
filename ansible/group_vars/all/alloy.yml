@@ -24,3 +24,22 @@ alloy_hosts:
     address: "{{ clusters.shared.internal_gateway }}"
   - name: loki.shared.int.taelron.com
     address: "{{ clusters.shared.internal_gateway }}"
+
+# Network flows on the host (TAE-139, PO decision of 4 December 2026): Beyla
+# in Alloy, eBPF, flows by source and destination address. The VM taps, the
+# VPC NIC and the mgmt pods' bridge; not the br-* bridges too, which would
+# count each VM flow twice. Host-to-host traffic (AAP to PostgreSQL...) goes
+# over lo and is not seen. Zones from Platform Design Decisions label each
+# address with its src.cidr and dst.cidr.
+alloy_beyla_enabled: true
+alloy_beyla_interfaces: ["/^vnet/", eth0, cni0]
+alloy_beyla_cidrs:
+  - 10.20.0.0/16      # VPC: load balancer, the host's NIC
+  - 192.168.10.0/24   # br-mgmt: PostgreSQL .11, AAP .12, Rancher .13, Garage .14
+  - 192.168.20.0/24   # br-shared
+  - 192.168.30.0/24   # br-test
+  - 192.168.40.0/24   # br-demo
+  - 10.42.0.0/16      # k3s pods (mgmt)
+# The smallest set for network flows only, no process instrumentation:
+# load eBPF programs, read perf events, attach socket filters or tc.
+alloy_beyla_capabilities: [CAP_BPF, CAP_PERFMON, CAP_NET_RAW, CAP_NET_ADMIN]
