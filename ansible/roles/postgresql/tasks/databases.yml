@@ -117,3 +117,18 @@
   loop: "{{ postgresql_reader_roles | selectattr('read_tables') }}"
   loop_control:
     label: "{{ item.name }}"
+
+- name: Create the monitoring role, without a password, member of pg_monitor
+  community.postgresql.postgresql_user:
+    name: "{{ postgresql_monitor_role }}"
+    role_attr_flags: LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE
+  become: true
+  become_user: postgres
+
+- name: Let the monitoring role read PostgreSQL's statistics
+  community.postgresql.postgresql_membership:
+    groups: [pg_monitor]
+    target_roles: ["{{ postgresql_monitor_role }}"]
+    state: present
+  become: true
+  become_user: postgres

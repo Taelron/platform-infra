@@ -55,3 +55,8 @@ pgbackrest_retention_full: 2
 # PGDG signs pgBackRest; its key is in the role, checked against this
 # fingerprint. Only pgBackRest and its two libraries come from PGDG.
 pgdg_key_fingerprint: D4BF08AE67A0B4C7A1DBCCD240BCA2B408B40D20
+
+# The host's Alloy reads PostgreSQL's statistics (Platform Design Decisions
+# 20) as this role: member of pg_monitor, no password, through the local
+# socket only, with peer authentication (the OS user alloy). No secret.
+postgresql_monitor_role: alloy

@@ -10,3 +10,10 @@ dns_update_clusters: [shared, test, demo]
 dns_local_overrides:
   - name: rancher.mgmt.taelron.com
     address: "{{ rancher_address }}"
+
+# BIND's statistics channel, read by bind_exporter for the host's Alloy
+# (Platform Design Decisions 20). On the loopback only. 8953 is labelled
+# rndc_port_t, which named may bind under SELinux; 8053, BIND's usual port,
+# is not (unreserved_port_t).
+bind_statistics_address: 127.0.0.1
+bind_statistics_port: 8953

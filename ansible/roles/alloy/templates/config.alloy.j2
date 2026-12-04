@@ -96,6 +96,24 @@ prometheus.scrape "beyla" {
 }
 
 {% endif %}
+// PostgreSQL (role postgresql_monitor_role, peer authentication over the
+// local socket: no password) and BIND (bind_exporter, on the loopback).
+prometheus.exporter.postgres "postgresql" {
+  data_source_names = ["{{ alloy_postgres_dsn }}"]
+}
+
+prometheus.scrape "postgresql" {
+  targets         = prometheus.exporter.postgres.postgresql.targets
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "60s"
+}
+
+prometheus.scrape "bind" {
+  targets         = [{"__address__" = "{{ bind_exporter_listen }}", "job" = "bind"}]
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "60s"
+}
+
 prometheus.scrape "haproxy" {
   targets         = [{"__address__" = "{{ haproxy_metrics_bind }}", "job" = "haproxy"}]
   forward_to      = [prometheus.remote_write.mimir.receiver]

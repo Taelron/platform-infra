@@ -43,3 +43,13 @@ alloy_beyla_cidrs:
 # The smallest set for network flows only, no process instrumentation:
 # load eBPF programs, read perf events, attach socket filters or tc.
 alloy_beyla_capabilities: [CAP_BPF, CAP_PERFMON, CAP_NET_RAW, CAP_NET_ADMIN]
+
+# PostgreSQL and BIND metrics (Platform Design Decisions 20).
+# PostgreSQL: Alloy's own exporter, as role postgresql_monitor_role over the
+# local socket (peer authentication, no password).
+alloy_postgres_dsn: "postgresql://{{ postgresql_monitor_role }}@/postgres?host=/var/run/postgresql&sslmode=disable"
+# BIND: Alloy has no BIND exporter, so prometheus-community's bind_exporter
+# reads BIND's statistics channel and Alloy scrapes it, both on the loopback.
+bind_exporter_version: 0.8.0
+bind_exporter_sha256: 837c9ef62a8b960f9ebdd241991d46f7c7a26f2db510254993986e50d75d37a4
+bind_exporter_listen: 127.0.0.1:9119
