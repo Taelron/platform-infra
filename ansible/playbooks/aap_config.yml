@@ -120,6 +120,9 @@
             scm_clean: true
             scm_update_on_launch: true
             default_environment: "{{ aap_config_ee_name }}"
+            # Synced on every run, before the job templates: a playbook added
+            # to main since the last sync is otherwise "not found for project".
+            update_project: true
             wait: true
 
         - name: Inventory {{ aap_config_inventory }}
