@@ -16,6 +16,17 @@ openbao_mounts:
   - {path: pki_int, type: pki, options: [-max-lease-ttl=43800h]}
 openbao_auth_methods:
   - {path: kubernetes, type: kubernetes}
+  - {path: oidc, type: oidc}
+
+# Sign-in through the platform Keycloak, realm platform (decision 5). The
+# client secret is added at run time from keycloak/clients/openbao.
+openbao_oidc_config:
+  oidc_discovery_url: https://keycloak.shared.taelron.com/realms/platform
+  oidc_client_id: openbao
+  default_role: platform
+# Keycloak groups, each an external group of the same name in OpenBao with
+# its policy (openbao_config below; the alias is written by the playbook).
+openbao_oidc_groups: [platform-admins, platform-viewers]
 
 openbao_pki_root: {common_name: Taelron Platform Root CA, ttl: 87600h}
 openbao_pki_int: {common_name: Taelron Platform Intermediate CA, ttl: 43800h}
@@ -217,6 +228,58 @@ openbao_config:
       audience: openbao
       token_policies: [keycloak-grafana]
       token_ttl: 3600
+
+  # People, through Keycloak (role platform of auth/oidc). Their rights come
+  # from their Keycloak group, an external group here (PO decision of
+  # 4 December 2026): platform-admins everything; platform-viewers (clients)
+  # see the engines, auth methods, policies and secret names, never a
+  # secret value or a key.
+  - path: auth/oidc/role/platform
+    data:
+      role_type: oidc
+      user_claim: email
+      groups_claim: groups
+      oidc_scopes: [profile, email, groups]
+      bound_audiences: [openbao]
+      allowed_redirect_uris:
+        - https://openbao.shared.taelron.com/ui/vault/auth/oidc/oidc/callback
+      token_ttl: 3600
+      token_max_ttl: 36000
+  - path: sys/policies/acl/platform-admin
+    data:
+      policy: |
+        path "*" {
+          capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"]
+        }
+  - path: sys/policies/acl/platform-viewer
+    data:
+      policy: |
+        path "sys/mounts" {
+          capabilities = ["read"]
+        }
+        path "sys/auth" {
+          capabilities = ["read"]
+        }
+        path "sys/policies/acl" {
+          capabilities = ["list"]
+        }
+        path "sys/policies/acl/*" {
+          capabilities = ["read"]
+        }
+        path "secret/metadata" {
+          capabilities = ["list"]
+        }
+        path "secret/metadata/*" {
+          capabilities = ["list"]
+        }
+  - path: identity/group/name/platform-admins
+    data:
+      type: external
+      policies: [platform-admin]
+  - path: identity/group/name/platform-viewers
+    data:
+      type: external
+      policies: [platform-viewer]
 
 # The platform Keycloak (step 5): one confidential OIDC client per
 # application, its secret generated once into secret/keycloak/clients/<name>.
