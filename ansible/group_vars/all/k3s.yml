@@ -26,9 +26,10 @@ k3s_ingress_http_port: 8000
 # the break-glass account, decision 5).
 
 # platform-viewers in Rancher (roles/k3s_rancher, templates/rancher-auth.yaml.j2):
-# the view roles Rancher ships, on every downstream cluster.
+# on every downstream cluster, ours for projects and namespaces (Rancher's
+# projects-view reads every workload), and three view roles Rancher ships.
 rancher_viewer_cluster_roles:
-  - projects-view
+  - platform-inventory-view
   - nodes-view
   - clusterroletemplatebindings-view
   - clustercatalogs-view
