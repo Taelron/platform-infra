@@ -87,3 +87,7 @@ aap_config_playbooks:
   - argocd_bootstrap
   - cluster_secrets
   - health
+
+# Sign-in through the platform Keycloak (playbooks/aap_config.yml): the
+# gateway authenticator, its callback /api/gateway/social/complete/keycloak/.
+aap_config_keycloak_authenticator: Keycloak

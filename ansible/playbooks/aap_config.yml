@@ -1,7 +1,14 @@
 ---
 # AAP's configuration, as code (TAE-138, step 9): the organisation, the
 # credentials, the execution environment, the project on GitHub, the
-# inventory and one job template per playbook AAP runs.
+# inventory and one job template per playbook AAP runs; and sign-in through
+# the platform Keycloak (TAE-139, step 5).
+#
+# People sign in only through Keycloak: the gateway's Local Database
+# authenticator is off (PO decision of 4 December 2026). This playbook signs
+# in as admin, so it turns Local on at its start (on the host, with
+# aap-gateway-manage) and off at its end, always, once the Keycloak
+# authenticator is enabled (tasks/aap_local_authenticator.yml).
 #
 # From the RHEL box only, like role aap, signed in to AWS:
 #   AWS_PROFILE=platform .venv/bin/ansible-playbook playbooks/aap_config.yml
@@ -30,101 +37,173 @@
       validate_certs: true
   vars:
     aap_config_update_secrets: false
+    # aap-gateway-manage authenticators, as AAP's user, in the gateway container.
+    aap_local_authenticator_manage:
+      - runuser
+      - -u
+      - "{{ aap_user }}"
+      - --
+      - sh
+      - -c
+      - cd /tmp; XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman exec automation-gateway aap-gateway-manage authenticators "$@"
+      - sh
   tasks:
-    - name: Read AAP's admin password, its SSH key and the registry account
-      ansible.builtin.set_fact:
-        aap_config_admin_password: >-
-          {{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/aap/admin-password', region=core_secrets_region) }}
-        aap_config_ssh_key: >-
-          {{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/aap/ssh-key', region=core_secrets_region) }}
-        aap_config_registry: >-
-          {{ lookup('community.general.passwordstore', 'taelron/redhat/registry', returnall=true).splitlines() }}
-      no_log: true
+    - name: Turn the Local Database authenticator on, for this run
+      ansible.builtin.include_tasks: tasks/aap_local_authenticator.yml
+      vars:
+        aap_local_authenticator_enabled: true
 
-    - name: Organisation {{ aap_config_organization }}
-      ansible.platform.organization:
-        name: "{{ aap_config_organization }}"
-        description: Taelron Platform
+    - name: Configure AAP as admin, then turn Local off again
+      block:
+        - name: Read AAP's admin password, its SSH key and the registry account
+          ansible.builtin.set_fact:
+            aap_config_admin_password: >-
+              {{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/aap/admin-password', region=core_secrets_region) }}
+            aap_config_ssh_key: >-
+              {{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/aap/ssh-key', region=core_secrets_region) }}
+            aap_config_registry: >-
+              {{ lookup('community.general.passwordstore', 'taelron/redhat/registry', returnall=true).splitlines() }}
+          no_log: true
 
-    # Without a Galaxy credential on its organisation, the project sync skips
-    # collections/requirements.yml ("Collection and role syncing disabled").
-    - name: Let the organisation's projects install collections from Galaxy
-      ansible.controller.organization:
-        name: "{{ aap_config_organization }}"
-        galaxy_credentials: ["{{ aap_config_galaxy_credential }}"]
+        - name: Organisation {{ aap_config_organization }}
+          ansible.platform.organization:
+            name: "{{ aap_config_organization }}"
+            description: Taelron Platform
 
-    - name: Registry credential, to pull the execution environment
-      ansible.controller.credential:
-        name: "{{ aap_config_registry_credential }}"
-        organization: "{{ aap_config_organization }}"
-        credential_type: Container Registry
-        inputs:
-          host: registry.redhat.io
-          username: "{{ aap_config_registry[0] }}"
-          password: "{{ aap_config_registry[1] }}"
-          verify_ssl: true
-        update_secrets: "{{ aap_config_update_secrets | bool }}"
-      no_log: true
+        # Without a Galaxy credential on its organisation, the project sync skips
+        # collections/requirements.yml ("Collection and role syncing disabled").
+        - name: Let the organisation's projects install collections from Galaxy
+          ansible.controller.organization:
+            name: "{{ aap_config_organization }}"
+            galaxy_credentials: ["{{ aap_config_galaxy_credential }}"]
 
-    - name: Machine credential, AAP's own SSH key to the host (flow 18)
-      ansible.controller.credential:
-        name: "{{ aap_config_machine_credential }}"
-        organization: "{{ aap_config_organization }}"
-        credential_type: Machine
-        inputs:
-          username: "{{ aap_ssh_user }}"
-          ssh_key_data: "{{ aap_config_ssh_key ~ '\n' }}"
-          become_method: sudo
-        update_secrets: "{{ aap_config_update_secrets | bool }}"
-      no_log: true
+        - name: Registry credential, to pull the execution environment
+          ansible.controller.credential:
+            name: "{{ aap_config_registry_credential }}"
+            organization: "{{ aap_config_organization }}"
+            credential_type: Container Registry
+            inputs:
+              host: registry.redhat.io
+              username: "{{ aap_config_registry[0] }}"
+              password: "{{ aap_config_registry[1] }}"
+              verify_ssl: true
+            update_secrets: "{{ aap_config_update_secrets | bool }}"
+          no_log: true
 
-    - name: Execution environment, pinned by digest
-      ansible.controller.execution_environment:
-        name: "{{ aap_config_ee_name }}"
-        organization: "{{ aap_config_organization }}"
-        image: "{{ aap_config_ee_image }}"
-        credential: "{{ aap_config_registry_credential }}"
-        pull: missing
+        - name: Machine credential, AAP's own SSH key to the host (flow 18)
+          ansible.controller.credential:
+            name: "{{ aap_config_machine_credential }}"
+            organization: "{{ aap_config_organization }}"
+            credential_type: Machine
+            inputs:
+              username: "{{ aap_ssh_user }}"
+              ssh_key_data: "{{ aap_config_ssh_key ~ '\n' }}"
+              become_method: sudo
+            update_secrets: "{{ aap_config_update_secrets | bool }}"
+          no_log: true
 
-    - name: The project on GitHub, {{ aap_config_project }}
-      ansible.controller.project:
-        name: "{{ aap_config_project }}"
-        organization: "{{ aap_config_organization }}"
-        scm_type: git
-        scm_url: "{{ aap_config_project_url }}"
-        scm_branch: "{{ aap_config_project_branch }}"
-        scm_clean: true
-        scm_update_on_launch: true
-        default_environment: "{{ aap_config_ee_name }}"
-        wait: true
+        - name: Execution environment, pinned by digest
+          ansible.controller.execution_environment:
+            name: "{{ aap_config_ee_name }}"
+            organization: "{{ aap_config_organization }}"
+            image: "{{ aap_config_ee_image }}"
+            credential: "{{ aap_config_registry_credential }}"
+            pull: missing
 
-    - name: Inventory {{ aap_config_inventory }}
-      ansible.controller.inventory:
-        name: "{{ aap_config_inventory }}"
-        organization: "{{ aap_config_organization }}"
+        - name: The project on GitHub, {{ aap_config_project }}
+          ansible.controller.project:
+            name: "{{ aap_config_project }}"
+            organization: "{{ aap_config_organization }}"
+            scm_type: git
+            scm_url: "{{ aap_config_project_url }}"
+            scm_branch: "{{ aap_config_project_branch }}"
+            scm_clean: true
+            scm_update_on_launch: true
+            default_environment: "{{ aap_config_ee_name }}"
+            wait: true
 
-    - name: The host, at its own address (AAP's jobs run on it)
-      ansible.controller.host:
-        name: platform-aws-01
-        inventory: "{{ aap_config_inventory }}"
-        variables:
-          ansible_host: "{{ host_vpc_address }}"
+        - name: Inventory {{ aap_config_inventory }}
+          ansible.controller.inventory:
+            name: "{{ aap_config_inventory }}"
+            organization: "{{ aap_config_organization }}"
 
-    - name: Group host, as in inventory/hosts.yml
-      ansible.controller.group:
-        name: host
-        inventory: "{{ aap_config_inventory }}"
-        hosts: [platform-aws-01]
+        - name: The host, at its own address (AAP's jobs run on it)
+          ansible.controller.host:
+            name: platform-aws-01
+            inventory: "{{ aap_config_inventory }}"
+            variables:
+              ansible_host: "{{ host_vpc_address }}"
 
-    - name: One job template per playbook
-      ansible.controller.job_template:
-        name: "core: {{ item }}"
-        organization: "{{ aap_config_organization }}"
-        project: "{{ aap_config_project }}"
-        playbook: ansible/playbooks/{{ item }}.yml
-        inventory: "{{ aap_config_inventory }}"
-        credentials: ["{{ aap_config_machine_credential }}"]
-        execution_environment: "{{ aap_config_ee_name }}"
-        become_enabled: true
-        job_type: run
-      loop: "{{ aap_config_playbooks }}"
+        - name: Group host, as in inventory/hosts.yml
+          ansible.controller.group:
+            name: host
+            inventory: "{{ aap_config_inventory }}"
+            hosts: [platform-aws-01]
+
+        - name: One job template per playbook
+          ansible.controller.job_template:
+            name: "core: {{ item }}"
+            organization: "{{ aap_config_organization }}"
+            project: "{{ aap_config_project }}"
+            playbook: ansible/playbooks/{{ item }}.yml
+            inventory: "{{ aap_config_inventory }}"
+            credentials: ["{{ aap_config_machine_credential }}"]
+            execution_environment: "{{ aap_config_ee_name }}"
+            become_enabled: true
+            job_type: run
+          loop: "{{ aap_config_playbooks }}"
+
+        # Sign-in through the platform Keycloak, realm platform (decision 5).
+        # Only platform-admins (superuser) and platform-viewers (Platform
+        # Auditor, read-only: decision 4) may sign in; a map's grant is
+        # revoked when its group goes.
+        - name: Keycloak's client secret for AAP
+          ansible.builtin.set_fact:
+            aap_config_keycloak_secret: >-
+              {{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/keycloak/aap-client-secret', region=core_secrets_region) }}
+          no_log: true
+
+        - name: Authenticator {{ aap_config_keycloak_authenticator }}
+          ansible.platform.authenticator:
+            name: "{{ aap_config_keycloak_authenticator }}"
+            slug: keycloak
+            type: ansible_base.authentication.authenticator_plugins.oidc
+            enabled: true
+            create_objects: true
+            remove_users: true
+            order: 2
+            configuration:
+              OIDC_ENDPOINT: https://keycloak.shared.taelron.com/realms/platform
+              KEY: aap
+              SECRET: "{{ aap_config_keycloak_secret }}"
+              VERIFY_SSL: true
+              GROUPS_CLAIM: groups
+              SCOPE: [openid, profile, email]
+          no_log: true
+
+        - name: Who may sign in, and with what rights
+          ansible.platform.authenticator_map:
+            name: "{{ item.name }}"
+            authenticator: "{{ aap_config_keycloak_authenticator }}"
+            map_type: "{{ item.map_type }}"
+            role: "{{ item.role | default(omit) }}"
+            revoke: true
+            order: "{{ item.order }}"
+            triggers:
+              groups:
+                has_or: "{{ item.groups }}"
+          loop:
+            - {name: Only the platform groups, map_type: allow, order: 1, groups: [platform-admins, platform-viewers]}
+            - {name: platform-admins are superusers, map_type: is_superuser, order: 2, groups: [platform-admins]}
+            - {name: platform-viewers are auditors, map_type: role, role: Platform Auditor, order: 3, groups: [platform-viewers]}
+          loop_control:
+            label: "{{ item.name }}"
+
+      always:
+        # Off only while Keycloak's authenticator is enabled: the gateway
+        # refuses to disable its last enabled authenticator anyway.
+        - name: Turn the Local Database authenticator off
+          ansible.builtin.include_tasks: tasks/aap_local_authenticator.yml
+          vars:
+            aap_local_authenticator_enabled: false
+          when: not ansible_check_mode

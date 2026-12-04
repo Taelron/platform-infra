@@ -1,0 +1,53 @@
+---
+# The AAP gateway's Local Database authenticator on or off
+# (aap_local_authenticator_enabled: true or false), with aap-gateway-manage
+# in the gateway container on the host. People sign in only through Keycloak,
+# so Local is off (PO decision of 4 December 2026, TAE-139); aap_config.yml
+# turns it on for its own run, as admin, and off again at its end.
+#
+# Break-glass (Keycloak down), on the host:
+#   sudo runuser -u aap -- sh -c 'cd /tmp; XDG_RUNTIME_DIR=/run/user/$(id -u) podman exec automation-gateway aap-gateway-manage authenticators --list'
+# then --enable <ID of Local Database Authenticator>, sign in as admin
+# (password in SSM aap/admin-password), and --disable it after.
+- name: List the gateway's authenticators
+  ansible.builtin.command:
+    argv: "{{ aap_local_authenticator_manage + ['--list'] }}"
+  delegate_to: "{{ groups['host'][0] }}"
+  connection: ssh
+  become: true
+  register: aap_local_authenticator_list
+  changed_when: false
+  check_mode: false
+
+- name: Find the Local Database authenticator (ID, enabled), and whether Keycloak's is enabled
+  ansible.builtin.set_fact:
+    aap_local_authenticator: >-
+      {{ {'id': aap_local_authenticator_row[1] | trim,
+          'enabled': (aap_local_authenticator_row[2] | trim) == 'True'} }}
+    aap_keycloak_authenticator_enabled: >-
+      {{ aap_local_authenticator_list.stdout_lines
+         | select('search', '\| *True *\| *' ~ aap_config_keycloak_authenticator ~ ' *\|') | list | length > 0 }}
+  vars:
+    aap_local_authenticator_row: >-
+      {{ (aap_local_authenticator_list.stdout_lines
+          | select('search', '\| *Local Database Authenticator *\|') | first).split('|') }}
+
+# Never off without Keycloak's authenticator enabled: nobody could sign in
+# but through the break-glass.
+- name: Keep Local on while Keycloak's authenticator is not enabled
+  ansible.builtin.debug:
+    msg: Keycloak's authenticator is not enabled; the Local Database authenticator stays on.
+  when: not (aap_local_authenticator_enabled | bool) and not (aap_keycloak_authenticator_enabled | bool)
+
+- name: Turn the Local Database authenticator {{ 'on' if aap_local_authenticator_enabled else 'off' }}
+  ansible.builtin.command:
+    argv: >-
+      {{ aap_local_authenticator_manage
+         + [('--enable' if aap_local_authenticator_enabled else '--disable'), aap_local_authenticator.id] }}
+  delegate_to: "{{ groups['host'][0] }}"
+  connection: ssh
+  become: true
+  when:
+    - aap_local_authenticator.enabled != (aap_local_authenticator_enabled | bool)
+    - (aap_local_authenticator_enabled | bool) or (aap_keycloak_authenticator_enabled | bool)
+  changed_when: true
