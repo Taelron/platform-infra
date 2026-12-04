@@ -552,9 +552,7 @@
                 - name: Write auth/oidc/config
                   ansible.builtin.command:
                     argv: "{{ openbao_bao_auth + ['write', 'auth/oidc/config', '-'] }}"
-                    stdin: >-
-                      {{ openbao_token ~ '\n'
-                         ~ (openbao_oidc_config | combine({'oidc_client_secret': openbao_oidc_secret.stdout}) | to_json) }}
+                    stdin: "{{ openbao_token ~ '\n' ~ (openbao_oidc_config | combine({'oidc_client_secret': openbao_oidc_secret.stdout}) | to_json) }}"
                   changed_when: true
                   no_log: true
 
@@ -582,10 +580,12 @@
             - name: Give each group its alias, the Keycloak group of the same name
               ansible.builtin.command:
                 argv: "{{ openbao_bao_auth + ['write', 'identity/group-alias', '-'] }}"
-                stdin: >-
-                  {{ openbao_token ~ '\n' ~ ({'name': item.item,
-                     'mount_accessor': (openbao_oidc_mount.stdout | from_json).data.accessor,
-                     'canonical_id': (item.stdout | from_json).data.id} | to_json) }}
+                stdin: "{{ openbao_token ~ '\n' ~ openbao_oidc_alias | to_json }}"
+              vars:
+                openbao_oidc_alias:
+                  name: "{{ item.item }}"
+                  mount_accessor: "{{ (openbao_oidc_mount.stdout | from_json).data.accessor }}"
+                  canonical_id: "{{ (item.stdout | from_json).data.id }}"
               loop: "{{ openbao_oidc_group_now.results }}"
               loop_control:
                 label: "{{ item.item }}"
