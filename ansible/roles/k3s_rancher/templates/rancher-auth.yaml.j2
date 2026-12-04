@@ -4,9 +4,26 @@
 # keycloakoidc_group://<name>.
 #
 # platform-viewers (clients) see the inventory of every downstream cluster:
-# clusters, nodes, projects, members and catalogs; never workloads or Secrets.
-# Rancher has no built-in read-only role for a whole cluster, and one built
-# from rules would read Secrets too.
+# clusters, nodes, projects, namespaces, members and catalogs; never
+# workloads, ConfigMaps, logs or Secrets. Rancher's own projects-view is not
+# used: it inherits the role template view, which reads every workload,
+# ConfigMap and pod log (measured on 4 December 2026). Rancher has no
+# built-in read-only role for a whole cluster.
+apiVersion: management.cattle.io/v3
+kind: RoleTemplate
+metadata:
+  name: platform-inventory-view
+context: cluster
+displayName: Platform inventory view
+description: Projects and namespaces, read only; no workload, ConfigMap, log or Secret
+rules:
+  - apiGroups: [management.cattle.io]
+    resources: [projects]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]
+---
 apiVersion: management.cattle.io/v3
 kind: GlobalRole
 metadata:
