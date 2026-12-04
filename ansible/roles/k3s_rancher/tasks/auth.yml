@@ -1,0 +1,79 @@
+---
+# Sign-in through the platform Keycloak, and no password sign-in for people
+# (Platform Design Decision 5; PO decision of 4 December 2026, TAE-139).
+#
+# Rancher enables an auth provider only through one interactive sign-in by
+# its admin (the v3 action testAndApply), done by hand once on 4 December
+# 2026: Keycloak (OIDC), client rancher, realm platform, PKCE S256. It saved
+# the AuthConfig keycloakoidc and moved the client secret into a Secret in
+# cattle-global-data. From then on this file keeps the rest as code: who may
+# sign in, what each group may do, and the local provider hidden.
+#
+# Break-glass (Keycloak down): on the host,
+#   k3s kubectl patch features.management.cattle.io hide-local-auth-provider --type merge -p '{"spec":{"value":false}}'
+# then sign in as admin (password in SSM rancher/admin-password) from the
+# host, not through the public name, which refuses it (role haproxy). The
+# next run of this role hides it again.
+- name: Read the Keycloak auth provider
+  ansible.builtin.command: /usr/local/bin/k3s kubectl get authconfigs.management.cattle.io keycloakoidc -o json
+  register: k3s_rancher_keycloak
+  changed_when: false
+  check_mode: false
+
+- name: Say what is missing while Keycloak is not enabled in Rancher
+  ansible.builtin.debug:
+    msg: >-
+      Keycloak (OIDC) is not enabled in Rancher yet: enable it once in the UI
+      (Users & Authentication, Auth Provider), then run this role again.
+  when: not ((k3s_rancher_keycloak.stdout | from_json).enabled | default(false))
+
+- name: Keycloak's access, roles and the hidden local provider
+  when: (k3s_rancher_keycloak.stdout | from_json).enabled | default(false)
+  block:
+    # Only the two Keycloak groups may sign in ("required": no one else, not
+    # even members of a cluster).
+    - name: Let only platform-admins and platform-viewers sign in
+      ansible.builtin.command:
+        cmd: >-
+          /usr/local/bin/k3s kubectl patch authconfigs.management.cattle.io keycloakoidc
+          --type merge -p {{ k3s_rancher_keycloak_access | to_json | quote }}
+      vars:
+        k3s_rancher_keycloak_access:
+          accessMode: required
+          allowedPrincipalIds:
+            - keycloakoidc_group://platform-admins
+            - keycloakoidc_group://platform-viewers
+          scope: openid profile email
+          pkceMethod: S256
+      register: k3s_rancher_keycloak_patch
+      changed_when: "'(no change)' not in k3s_rancher_keycloak_patch.stdout"
+
+    - name: Apply the viewers' role and both group bindings
+      ansible.builtin.command:
+        cmd: /usr/local/bin/k3s kubectl apply -f -
+        stdin: "{{ lookup('ansible.builtin.template', 'rancher-auth.yaml.j2') }}"
+      register: k3s_rancher_auth_apply
+      changed_when: k3s_rancher_auth_apply.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+      when: not ansible_check_mode
+
+    # A new user gets user-base (sign in, nothing else), not Rancher's
+    # default "user", which may create clusters; the group bindings above
+    # give the rest.
+    - name: Give new users user-base only
+      ansible.builtin.command:
+        cmd: >-
+          /usr/local/bin/k3s kubectl patch globalroles.management.cattle.io {{ item.role }}
+          --type merge -p {{ {'newUserDefault': item.default} | to_json | quote }}
+      loop:
+        - {role: user-base, default: true}
+        - {role: user, default: false}
+      register: k3s_rancher_default_role
+      changed_when: "'(no change)' not in k3s_rancher_default_role.stdout"
+
+    - name: Hide the local provider while Keycloak is enabled
+      ansible.builtin.command:
+        cmd: >-
+          /usr/local/bin/k3s kubectl patch features.management.cattle.io hide-local-auth-provider
+          --type merge -p '{"spec":{"value":true}}'
+      register: k3s_rancher_hide_local
+      changed_when: "'(no change)' not in k3s_rancher_hide_local.stdout"
