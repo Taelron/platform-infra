@@ -1,0 +1,33 @@
+# Who may do what in Rancher once people sign in through the platform
+# Keycloak (Platform Design Decisions 4 and 5; PO decision of 4 December
+# 2026, TAE-139). Groups come from the token's groups claim, as
+# keycloakoidc_group://<name>.
+#
+# platform-viewers (clients) see the inventory of every downstream cluster:
+# clusters, nodes, projects, members and catalogs; never workloads or Secrets.
+# Rancher has no built-in read-only role for a whole cluster, and one built
+# from rules would read Secrets too.
+apiVersion: management.cattle.io/v3
+kind: GlobalRole
+metadata:
+  name: platform-viewer
+displayName: Platform viewer
+description: Read-only view of the clusters' inventory, for platform-viewers (Keycloak)
+inheritedClusterRoles:
+{% for r in rancher_viewer_cluster_roles %}
+  - {{ r }}
+{% endfor %}
+---
+apiVersion: management.cattle.io/v3
+kind: GlobalRoleBinding
+metadata:
+  name: platform-admins
+globalRoleName: admin
+groupPrincipalName: keycloakoidc_group://platform-admins
+---
+apiVersion: management.cattle.io/v3
+kind: GlobalRoleBinding
+metadata:
+  name: platform-viewers
+globalRoleName: platform-viewer
+groupPrincipalName: keycloakoidc_group://platform-viewers

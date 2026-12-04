@@ -25,6 +25,22 @@ frontend fe_public
   bind {{ host_vpc_address }}:443 ssl crt /etc/haproxy/certs/host.pem alpn h2,http/1.1
   http-request set-header X-Forwarded-Proto https
 
+  # Rancher: no password sign-in through the public name (PO decision of
+  # 4 December 2026, TAE-139). Rancher itself hides its local provider
+  # (feature hide-local-auth-provider, role k3s_rancher); this is the second
+  # layer, for when that fails open (Rancher shows local again if Keycloak's
+  # configuration breaks). Its two password logins: the v3 local provider
+  # action, and the generic v1 login with type localProvider in its body.
+  # The Rancher-agents listener below is not affected; the break-glass signs
+  # in from the host.
+  acl is_rancher req.hdr(host),field(1,:) -m str {{ haproxy_rancher_host }}
+  acl is_rancher_v3_local path_beg -i /v3-public/localProviders/local
+  acl is_rancher_v1_login path -i /v1-public/login
+  http-request wait-for-body time 2s if is_rancher is_rancher_v1_login
+  acl is_local_type req.body -m reg -i "\"type\"[[:space:]]*:[[:space:]]*\"local"
+  http-request deny deny_status 403 if is_rancher is_rancher_v3_local
+  http-request deny deny_status 403 if is_rancher is_rancher_v1_login is_local_type
+
   # The load balancer's health check asks for the target's own address.
   acl is_health hdr(host) -m str {{ host_vpc_address }} {{ host_vpc_address }}:443
   use_backend be_health if is_health

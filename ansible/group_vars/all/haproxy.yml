@@ -36,3 +36,6 @@ haproxy_metrics_bind: 127.0.0.1:8405
 
 # The internal root CA, for the routes with verify_internal_ca.
 haproxy_internal_ca_file: /etc/haproxy/taelron-platform-root-ca.pem
+
+# Rancher's public name, whose password sign-in fe_public refuses.
+haproxy_rancher_host: rancher.mgmt.taelron.com

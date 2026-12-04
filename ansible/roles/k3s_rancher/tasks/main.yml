@@ -90,3 +90,7 @@
 
 - name: Add the Cluster API providers and their Secrets
   ansible.builtin.import_tasks: cluster_api.yml
+
+- name: Sign-in through Keycloak, and the local provider hidden
+  ansible.builtin.import_tasks: auth.yml
+  when: not ansible_check_mode
