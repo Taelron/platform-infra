@@ -228,6 +228,39 @@ openbao_config:
       audience: openbao
       token_policies: [keycloak-grafana]
       token_ttl: 3600
+  # Hubble UI's oauth2-proxy (namespace hubble-ui) and Kiali (namespace
+  # kiali), network flows and topology (PO decision of 4 December 2026).
+  # oauth2-proxy's cookie secret sits under keycloak/ too, so the shared
+  # store's deny of keycloak/* covers it.
+  - path: sys/policies/acl/keycloak-hubble
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/hubble" {
+          capabilities = ["read"]
+        }
+        path "secret/data/keycloak/oauth2-proxy/hubble" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-hubble
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [hubble-ui]
+      audience: openbao
+      token_policies: [keycloak-hubble]
+      token_ttl: 3600
+  - path: sys/policies/acl/keycloak-kiali
+    data:
+      policy: |
+        path "secret/data/keycloak/clients/kiali" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/keycloak-kiali
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [kiali]
+      audience: openbao
+      token_policies: [keycloak-kiali]
+      token_ttl: 3600
 
   # People, through Keycloak (role platform of auth/oidc). Their rights come
   # from their Keycloak group, an external group here (PO decision of
@@ -285,5 +318,5 @@ openbao_config:
 # application, its secret generated once into secret/keycloak/clients/<name>.
 # Rancher (mgmt) and AAP (host) have no External Secrets: theirs are also
 # copied to SSM keycloak/<name>-client-secret (decision 30).
-openbao_keycloak_clients: [argocd, kargo, grafana, openbao, rancher, aap]
+openbao_keycloak_clients: [argocd, kargo, grafana, openbao, rancher, aap, hubble, kiali]
 openbao_keycloak_ssm_clients: [rancher, aap]

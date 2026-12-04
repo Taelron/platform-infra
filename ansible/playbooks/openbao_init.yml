@@ -492,6 +492,16 @@
                   client-id: "{{ item }}"
                   client-secret: "{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
 
+            # oauth2-proxy in front of Hubble UI signs its session cookie
+            # with this key (32 bytes, base64), generated once.
+            - name: Hubble UI's oauth2-proxy cookie secret, generated once
+              ansible.builtin.include_tasks: tasks/openbao_kv.yml
+              vars:
+                openbao_kv_path: keycloak/oauth2-proxy/hubble
+                openbao_kv_only_if_missing: true
+                openbao_kv_data:
+                  cookie-secret: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+
             - name: Read the client secrets that go to SSM
               ansible.builtin.command:
                 argv: "{{ openbao_bao_auth + ['kv', 'get', '-mount=secret', '-field=client-secret', 'keycloak/clients/' ~ item] }}"
