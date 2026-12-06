@@ -217,6 +217,7 @@
             organizations: ["{{ aap_config_organization }}"]
             update_secrets: false
             password: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+          no_log: true
 
         - name: Kargo may execute the stage job template, nothing else
           ansible.controller.role_user_assignment:
@@ -229,6 +230,7 @@
             aap_config_kargo_token_missing: >-
               {{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/aap/kargo-token',
                         region=core_secrets_region, on_missing='skip') | default('', true) | length == 0 }}
+          no_log: true
 
         - name: Kargo's token, created once
           when: aap_config_kargo_token_missing | bool
@@ -236,12 +238,14 @@
             - name: A password for this sign-in only
               ansible.builtin.set_fact:
                 aap_config_kargo_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+              no_log: true
 
             - name: Set it
               ansible.platform.user:
                 username: "{{ aap_config_kargo_user }}"
                 password: "{{ aap_config_kargo_password }}"
                 update_secrets: true
+              no_log: true
 
             - name: Create the token, signed in as kargo
               ansible.platform.token:
@@ -250,6 +254,7 @@
                 aap_username: "{{ aap_config_kargo_user }}"
                 aap_password: "{{ aap_config_kargo_password }}"
               register: aap_config_kargo_token
+              no_log: true
 
             - name: Write it to SSM
               community.aws.ssm_parameter:
@@ -261,6 +266,7 @@
                   Project: taelron-platform
                   ManagedBy: ansible
                   Repository: platform-infra
+              no_log: true
 
           always:
             - name: Forget the password (a new random one, never kept)
@@ -268,6 +274,7 @@
                 username: "{{ aap_config_kargo_user }}"
                 password: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
                 update_secrets: true
+              no_log: true
 
         # Sign-in through the platform Keycloak, realm platform (decision 5).
         # Only platform-admins (superuser) and platform-viewers (Platform
