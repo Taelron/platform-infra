@@ -14,6 +14,10 @@ The GitHub settings the platform relies on, in the organisation `Taelron`:
     owner review (each repository's `CODEOWNERS` names the PO), squash only; every repository except `taelron-docs-site`, where pages are
     published to `main` directly;
 - squash merge only on both, the pull request title as the commit;
+- two rulesets on `stage/*` in `platform-gitops` (GitOps with Argo CD and
+  Kargo, pattern 2): `stage-branches-kargo-only` lets only the GitHub App
+  `taelron-kargo` create or push a stage branch; `stage-branches-no-rewrite`
+  forbids force pushes and deletion to everyone, Kargo included;
 - the environment `aws-apply` on `platform-infra`: deployments from `main` only,
   approved by Gaetan, admins cannot bypass it. The apply role in AWS trusts only
   this environment;
@@ -36,6 +40,11 @@ The provider has no resource for these; set by hand, check after any change:
   Gaetan, 28 November 2026), so the CAPLV image
   `ghcr.io/taelron/cluster-api-provider-libvirt` is public: the mgmt cluster
   pulls it without credentials. The package's own visibility is Public.
+- The GitHub App `taelron-kargo` (App ID 6084874, TAE-139): made by Gaetan on
+  6 December 2026, installed on `platform-gitops` only (installation
+  189690804), Contents read and write, no webhook. Kargo pushes the stage
+  branches with it. Its private key is in `pass` (`taelron/github/kargo-key`)
+  and in OpenBao for Kargo.
 - OIDC subject claims: immutable (`repo:Taelron@279244988/platform-infra@1456341560`).
   The roles in `tofu/bootstrap` trust that subject.
 
