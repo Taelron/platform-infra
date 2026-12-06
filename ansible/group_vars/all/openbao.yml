@@ -215,6 +215,22 @@ openbao_config:
       audience: openbao
       token_policies: [keycloak-kargo]
       token_ttl: 3600
+  # Kargo's project platform (TAE-139, step 6): its GitHub App key (pushes
+  # stage/*) and its AAP token (launches "stage: apply"), read by External
+  # Secrets in namespace platform.
+  - path: sys/policies/acl/kargo-platform
+    data:
+      policy: |
+        path "secret/data/kargo/*" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/kargo-platform
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [platform]
+      audience: openbao
+      token_policies: [kargo-platform]
+      token_ttl: 3600
   - path: sys/policies/acl/keycloak-grafana
     data:
       policy: |
