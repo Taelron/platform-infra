@@ -4,7 +4,8 @@
 #
 # M5 (decided 17 November 2026, TAE-139): k3s, PostgreSQL and Garage are
 # recreated smaller (a gp3 volume never shrinks), and the shared cluster's
-# volume is added. The test and demo volumes come with their clusters.
+# volume is added. The test and demo volumes follow (TAE-139, 6 December),
+# without daily snapshots: their clusters are rebuilt from Git.
 #
 # The M3 k3s, PostgreSQL and Garage volumes are deleted (TAE-139, step 1 check,
 # decision 1) now that PostgreSQL is restored from pgBackRest on the new
@@ -15,13 +16,16 @@ locals {
   # Inventory grouping (TAE-156): every taggable resource of this file.
   storage_tags = { Component = "storage" }
 
-  # Created in M5. The shared VM's disk is handed to KVM as a raw disk
-  # (role kvm).
+  # Created in M5. Each cluster volume (shared, test, demo) is mounted as its
+  # cluster's libvirt storage pool (roles disks and kvm). backup = true tags
+  # the volume for the daily snapshots below.
   m5_volumes = {
-    k3s        = { size = 20, device = "/dev/sdj" }
-    postgresql = { size = 20, device = "/dev/sdk" }
-    garage     = { size = 50, device = "/dev/sdl" }
-    shared     = { size = 40, device = "/dev/sdm" }
+    k3s        = { size = 20, device = "/dev/sdj", backup = true }
+    postgresql = { size = 20, device = "/dev/sdk", backup = true }
+    garage     = { size = 50, device = "/dev/sdl", backup = true }
+    shared     = { size = 40, device = "/dev/sdm", backup = true }
+    test       = { size = 100, device = "/dev/sdn", backup = false }
+    demo       = { size = 100, device = "/dev/sdo", backup = false }
   }
 }
 
@@ -66,10 +70,11 @@ resource "aws_ebs_volume" "m5" {
   size              = each.value.size
   encrypted         = true
 
-  tags = merge(local.storage_tags, {
-    Name   = "platform-${each.key}"
-    Backup = "daily"
-  })
+  tags = merge(
+    local.storage_tags,
+    { Name = "platform-${each.key}" },
+    each.value.backup ? { Backup = "daily" } : {},
+  )
 
   lifecycle {
     prevent_destroy = true
