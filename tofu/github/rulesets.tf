@@ -124,3 +124,57 @@ resource "github_repository_ruleset" "stage_branches_no_rewrite" {
     non_fast_forward = true
   }
 }
+
+# Platform release tags in platform-gitops (TAE-139, PO decision of
+# 6 December 2026): a tag platform-<YYYY.M.N> is what Kargo's Warehouse
+# platform delivers to test, then demo. Only the release-tag workflow
+# (GitHub Actions) creates one, on the commit that adds the release file to
+# main; no one, the workflow included, moves or deletes one.
+locals {
+  # The GitHub Actions app (api.github.com/apps/github-actions).
+  github_actions_app_id = 15368
+}
+
+resource "github_repository_ruleset" "release_tags_create" {
+  repository  = github_repository.platform["platform-gitops"].name
+  name        = "release-tags-workflow-only"
+  target      = "tag"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/tags/platform-*"]
+      exclude = []
+    }
+  }
+
+  bypass_actors {
+    actor_type  = "Integration"
+    actor_id    = local.github_actions_app_id
+    bypass_mode = "always"
+  }
+
+  rules {
+    creation = true
+  }
+}
+
+resource "github_repository_ruleset" "release_tags_immutable" {
+  repository  = github_repository.platform["platform-gitops"].name
+  name        = "release-tags-immutable"
+  target      = "tag"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/tags/platform-*"]
+      exclude = []
+    }
+  }
+
+  rules {
+    update           = true
+    deletion         = true
+    non_fast_forward = true
+  }
+}

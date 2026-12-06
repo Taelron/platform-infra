@@ -18,6 +18,10 @@ The GitHub settings the platform relies on, in the organisation `Taelron`:
   Kargo, pattern 2): `stage-branches-kargo-only` lets only the GitHub App
   `taelron-kargo` create or push a stage branch; `stage-branches-no-rewrite`
   forbids force pushes and deletion to everyone, Kargo included;
+- two rulesets on the release tags `platform-*` in `platform-gitops` (TAE-139):
+  `release-tags-workflow-only` lets only GitHub Actions (the release-tag
+  workflow) create one; `release-tags-immutable` forbids moving or deleting
+  one, to everyone;
 - the environment `aws-apply` on `platform-infra`: deployments from `main` only,
   approved by Gaetan, admins cannot bypass it. The apply role in AWS trusts only
   this environment;
