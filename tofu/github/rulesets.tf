@@ -66,3 +66,61 @@ resource "github_organization_ruleset" "default_branch_review" {
     }
   }
 }
+
+# Kargo's stage branches in platform-gitops (GitOps with Argo CD and Kargo,
+# pattern 2; TAE-139, 6 December 2026): Kargo writes stage/test and
+# stage/demo, Argo CD follows them. Stage branches are storage: never merged,
+# never edited by hand.
+#
+# Two rulesets, because a bypass actor skips a whole ruleset: Kargo may
+# create and push stage/*, and no one, Kargo included, may force push or
+# delete one.
+locals {
+  # The GitHub App taelron-kargo, made by hand (README.md, Not managed here),
+  # installed on platform-gitops only, Contents read and write.
+  kargo_app_id = 6084874
+}
+
+resource "github_repository_ruleset" "stage_branches_kargo_only" {
+  repository  = github_repository.platform["platform-gitops"].name
+  name        = "stage-branches-kargo-only"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/heads/stage/*"]
+      exclude = []
+    }
+  }
+
+  bypass_actors {
+    actor_type  = "Integration"
+    actor_id    = local.kargo_app_id
+    bypass_mode = "always"
+  }
+
+  rules {
+    creation = true
+    update   = true
+  }
+}
+
+resource "github_repository_ruleset" "stage_branches_no_rewrite" {
+  repository  = github_repository.platform["platform-gitops"].name
+  name        = "stage-branches-no-rewrite"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/heads/stage/*"]
+      exclude = []
+    }
+  }
+
+  rules {
+    deletion         = true
+    non_fast_forward = true
+  }
+}
