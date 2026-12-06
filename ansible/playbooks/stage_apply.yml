@@ -13,8 +13,10 @@
 #   AWS_PROFILE=platform .venv/bin/ansible-playbook playbooks/stage_apply.yml \
 #     -e stage_apply_name=test -e stage_apply_commit=<sha>
 #
-# 1. clusters/<stage>/cluster.yaml at that commit, checked, applied to mgmt;
-#    Cluster API (CAPRKE2, CAPLV) builds or upgrades the cluster.
+# 1. clusters/<stage>/cluster.yaml at that commit, checked, its RKE2 version
+#    set from the platform release at the same commit (platform/release.yaml,
+#    which Kargo copies from platform/releases/<YYYY.M.N>.yaml), applied to
+#    mgmt; Cluster API (CAPRKE2, CAPLV) builds or upgrades the cluster.
 # 2. Waits until the cluster is Available.
 # 3. The Secrets its OpenBao needs to start (tasks/cluster_secrets.yml).
 # 4. Registers it in Argo CD in shared: a ServiceAccount argocd-manager in the
@@ -71,31 +73,27 @@
         group: root
         mode: "0600"
 
-    - name: Read platform/versions.yaml at that commit
+    # The platform release (PO decision of 6 December 2026): the stage branch
+    # holds the release Kargo promoted as platform/release.yaml.
+    - name: Read the platform release at that commit
       ansible.builtin.uri:
-        url: "{{ cluster_apply_repository }}/{{ stage_apply_commit }}/platform/versions.yaml"
+        url: "{{ cluster_apply_repository }}/{{ stage_apply_commit }}/platform/release.yaml"
         return_content: true
-      register: stage_apply_versions
+      register: stage_apply_release
       check_mode: false
+
+    - name: Refuse a release that is not YYYY.M.N, or an RKE2 version that is not one
+      ansible.builtin.assert:
+        that:
+          - (stage_apply_release.content | from_yaml).release | string is match('^[0-9]{4}\\.(1[0-2]|[1-9])\\.[0-9]+$')
+          - (stage_apply_release.content | from_yaml).rke2 | string is match('^v[0-9]+\\.[0-9]+\\.[0-9]+\\+rke2r[0-9]+$')
+        fail_msg: platform/release.yaml at {{ stage_apply_commit }} is not a platform release.
+        quiet: true
 
     - name: Read the fetched definition
       ansible.builtin.slurp:
         src: "{{ stage_apply_file }}"
       register: stage_apply_definition
-      when: not ansible_check_mode
-
-    - name: Refuse an RKE2 version other than platform/versions.yaml's
-      ansible.builtin.assert:
-        that: stage_apply_rke2 == stage_apply_wanted
-        fail_msg: >-
-          clusters/{{ stage_apply_name }} runs RKE2 {{ stage_apply_rke2 }},
-          platform/versions.yaml says {{ stage_apply_wanted }}.
-        quiet: true
-      vars:
-        stage_apply_wanted: "{{ (stage_apply_versions.content | from_yaml).rke2 }}"
-        stage_apply_rke2: >-
-          {{ (stage_apply_definition.content | b64decode | from_yaml_all | list
-              | selectattr('kind', 'equalto', 'RKE2ControlPlane') | first).spec.version }}
       when: not ansible_check_mode
 
     - name: Refuse anything but the stage's Cluster API objects, in its namespace
@@ -119,6 +117,37 @@
         stage_apply_types: >-
           {{ stage_apply_objects | map(attribute='apiVersion')
              | zip(stage_apply_objects | map(attribute='kind')) | map('join', ' ') | list }}
+      when: not ansible_check_mode
+
+    # The release decides the version: the one in the file is replaced, so
+    # the cluster runs the RKE2 of the release Kargo promoted.
+    - name: Set the RKE2 version of the release
+      ansible.builtin.copy:
+        dest: "{{ stage_apply_file }}"
+        content: "{{ stage_apply_patched }}"
+        owner: root
+        group: root
+        mode: "0600"
+      vars:
+        stage_apply_rke2: "{{ (stage_apply_release.content | from_yaml).rke2 }}"
+        # One List as JSON, which kubectl applies as its items: no document
+        # separators to get wrong.
+        stage_apply_patched: >-
+          {%- set out = [] -%}
+          {%- for o in stage_apply_definition.content | b64decode | from_yaml_all | select -%}
+          {%- if o.kind == 'RKE2ControlPlane' -%}
+          {%- set o = o | combine({'spec': {'version': stage_apply_rke2}}, recursive=true) -%}
+          {%- endif -%}
+          {%- set _ = out.append(o) -%}
+          {%- endfor -%}
+          {{ {'apiVersion': 'v1', 'kind': 'List', 'items': out} | to_nice_json }}
+      when: not ansible_check_mode
+
+    - name: Show the release and RKE2 version applied
+      ansible.builtin.debug:
+        msg: >-
+          Release {{ (stage_apply_release.content | from_yaml).release }}:
+          RKE2 {{ (stage_apply_release.content | from_yaml).rke2 }} on {{ stage_apply_name }}.
       when: not ansible_check_mode
 
     - name: Check it against the cluster's CRDs
