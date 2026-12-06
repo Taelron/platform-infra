@@ -48,12 +48,23 @@
       - cd /tmp; XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman exec automation-gateway aap-gateway-manage authenticators "$@"
       - sh
   tasks:
+    # In check mode Local stays off, so admin cannot sign in: the run would
+    # fail on its first AAP task.
+    - name: Refuse check mode
+      ansible.builtin.assert:
+        that: not ansible_check_mode
+        fail_msg: aap_config.yml has no check mode (Local sign-in is turned on only in a real run).
+        quiet: true
+
     - name: Turn the Local Database authenticator on, for this run
       ansible.builtin.include_tasks: tasks/aap_local_authenticator.yml
       vars:
         aap_local_authenticator_enabled: true
 
+    # no_log on every task: on a 401, ansible.platform prints its request
+    # headers, the admin password among them (TAE-139, 6 December 2026).
     - name: Configure AAP as admin, then turn Local off again
+      no_log: true
       block:
         - name: Read AAP's admin password, its SSH key and the registry account
           ansible.builtin.set_fact:
