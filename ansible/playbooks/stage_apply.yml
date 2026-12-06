@@ -49,6 +49,33 @@
         group: root
         mode: "0600"
 
+    - name: Read platform/versions.yaml at that commit
+      ansible.builtin.uri:
+        url: "{{ cluster_apply_repository }}/{{ stage_apply_commit }}/platform/versions.yaml"
+        return_content: true
+      register: stage_apply_versions
+      check_mode: false
+
+    - name: Read the fetched definition
+      ansible.builtin.slurp:
+        src: "{{ stage_apply_file }}"
+      register: stage_apply_definition
+      when: not ansible_check_mode
+
+    - name: Refuse an RKE2 version other than platform/versions.yaml's
+      ansible.builtin.assert:
+        that: stage_apply_rke2 == stage_apply_wanted
+        fail_msg: >-
+          clusters/{{ stage_apply_name }} runs RKE2 {{ stage_apply_rke2 }},
+          platform/versions.yaml says {{ stage_apply_wanted }}.
+        quiet: true
+      vars:
+        stage_apply_wanted: "{{ (stage_apply_versions.content | from_yaml).rke2 }}"
+        stage_apply_rke2: >-
+          {{ (stage_apply_definition.content | b64decode | from_yaml_all | list
+              | selectattr('kind', 'equalto', 'RKE2ControlPlane') | first).spec.version }}
+      when: not ansible_check_mode
+
     - name: Check it against the cluster's CRDs
       ansible.builtin.command: "{{ stage_apply_kubectl }} apply --dry-run=server -f {{ stage_apply_file }}"
       changed_when: false
