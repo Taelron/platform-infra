@@ -22,6 +22,9 @@
 # 4. Registers it in Argo CD in shared: a ServiceAccount argocd-manager in the
 #    stage cluster, and Argo CD's cluster Secret with its token. Argo CD
 #    reaches the stage's API through flow 4.
+# 5. Kargo's verification token: a ServiceAccount kargo-verify in the stage
+#    cluster that may only read /readyz, /livez and /version; its token and
+#    the cluster's CA as Secret verify-<stage> in shared's namespace platform.
 - name: A stage's cluster, from its stage branch
   hosts: host
   become: true
@@ -260,6 +263,72 @@
                       'tlsClientConfig': {'caData': token_data['ca.crt']}} | to_json | b64encode }}
           register: stage_apply_argocd
           changed_when: stage_apply_argocd.stdout is not search(' unchanged$')
+          no_log: true
+
+        # Kargo's verification of the stage (platform-gitops,
+        # kargo/platform/verification.yaml): RKE2 refuses anonymous requests,
+        # so its check calls the stage's API with a token that may only read
+        # /readyz, /livez and /version, nothing else.
+        - name: The verification account in the stage cluster
+          ansible.builtin.command:
+            cmd: "{{ stage_apply_kubectl }} --kubeconfig {{ stage_apply_kubeconfig }} apply -f -"
+            stdin: "{{ objects | map('to_json') | join('\n---\n') }}"
+          vars:
+            objects:
+              - apiVersion: v1
+                kind: ServiceAccount
+                metadata: {name: kargo-verify, namespace: kube-system}
+              - apiVersion: rbac.authorization.k8s.io/v1
+                kind: ClusterRole
+                metadata: {name: kargo-verify}
+                rules:
+                  - nonResourceURLs: [/readyz, /livez, /version]
+                    verbs: [get]
+              - apiVersion: rbac.authorization.k8s.io/v1
+                kind: ClusterRoleBinding
+                metadata: {name: kargo-verify}
+                roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kargo-verify}
+                subjects:
+                  - {kind: ServiceAccount, name: kargo-verify, namespace: kube-system}
+              - apiVersion: v1
+                kind: Secret
+                metadata:
+                  name: kargo-verify-token
+                  namespace: kube-system
+                  annotations: {kubernetes.io/service-account.name: kargo-verify}
+                type: kubernetes.io/service-account-token
+          register: stage_apply_verify_sa
+          changed_when: stage_apply_verify_sa.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+        - name: Read the verification token, once issued
+          ansible.builtin.command: >-
+            {{ stage_apply_kubectl }} --kubeconfig {{ stage_apply_kubeconfig }}
+            -n kube-system get secret kargo-verify-token -o json
+          register: stage_apply_verify_token
+          changed_when: false
+          until: (stage_apply_verify_token.stdout | from_json).data.token is defined
+          retries: 10
+          delay: 3
+          no_log: true
+
+        - name: The verification token for Kargo, in shared's namespace platform
+          ansible.builtin.command:
+            cmd: "{{ stage_apply_kubectl }} --kubeconfig {{ stage_apply_shared_kubeconfig }} apply -f -"
+            stdin: "{{ object | to_json }}"
+          vars:
+            token_data: "{{ (stage_apply_verify_token.stdout | from_json).data }}"
+            object:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: verify-{{ stage_apply_name }}
+                namespace: platform
+              type: Opaque
+              data:
+                token: "{{ token_data.token }}"
+                ca.crt: "{{ token_data['ca.crt'] }}"
+          register: stage_apply_verify_secret
+          changed_when: stage_apply_verify_secret.stdout is not search(' unchanged$')
           no_log: true
 
       always:
