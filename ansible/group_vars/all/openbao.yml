@@ -105,12 +105,21 @@ openbao_config:
         path "secret/metadata/break-glass/*" {
           capabilities = ["deny"]
         }
-        # Keycloak's admin and client secrets: only their own consumer reads
-        # each, through its namespaced SecretStore (roles keycloak-* below).
+        # Secrets only their own consumer reads, through its namespaced
+        # SecretStore, never through the ClusterSecretStore: Keycloak's admin
+        # and client secrets (roles keycloak-* below), Kargo's GitHub App key
+        # and AAP token (role kargo-platform). A new consumer-only path gets
+        # its deny here too.
         path "secret/data/keycloak/*" {
           capabilities = ["deny"]
         }
         path "secret/metadata/keycloak/*" {
+          capabilities = ["deny"]
+        }
+        path "secret/data/kargo/*" {
+          capabilities = ["deny"]
+        }
+        path "secret/metadata/kargo/*" {
           capabilities = ["deny"]
         }
   - path: sys/policies/acl/cert-manager-shared
@@ -214,6 +223,22 @@ openbao_config:
       bound_service_account_namespaces: [kargo]
       audience: openbao
       token_policies: [keycloak-kargo]
+      token_ttl: 3600
+  # Kargo's project platform (TAE-139, step 6): its GitHub App key (pushes
+  # stage/*) and its AAP token (launches "stage: apply"), read by External
+  # Secrets in namespace platform.
+  - path: sys/policies/acl/kargo-platform
+    data:
+      policy: |
+        path "secret/data/kargo/*" {
+          capabilities = ["read"]
+        }
+  - path: auth/kubernetes/role/kargo-platform
+    data:
+      bound_service_account_names: [openbao-reader]
+      bound_service_account_namespaces: [platform]
+      audience: openbao
+      token_policies: [kargo-platform]
       token_ttl: 3600
   - path: sys/policies/acl/keycloak-grafana
     data:

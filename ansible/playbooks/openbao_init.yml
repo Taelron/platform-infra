@@ -15,7 +15,8 @@
 # 3. The internal CA: a root in pki/ and an intermediate in pki_int/ signed by
 #    it, each generated only while its mount has no issuer.
 # 4. openbao_config: each path read, and written when a field differs.
-# 5. Bootstrap secrets into KV: the Garage keys, ExternalDNS's BIND key,
+# 5. Bootstrap secrets into KV: Kargo's GitHub App key and AAP token, the
+#    Garage keys, ExternalDNS's BIND key,
 #    Grafana's database password and a generated admin password (written
 #    once), Keycloak's database password, admin and OIDC client secrets
 #    (generated once; Rancher's and AAP's also copied to SSM), and Argo CD's
@@ -494,6 +495,23 @@
 
             # oauth2-proxy in front of Hubble UI signs its session cookie
             # with this key (32 bytes, base64), generated once.
+            # Kargo's project platform (TAE-139, step 6): the GitHub App
+            # taelron-kargo's key 1 (pass, a key Gaetan made), and its AAP
+            # token (SSM, made by aap_config.yml).
+            - name: Kargo's GitHub App key
+              ansible.builtin.include_tasks: tasks/openbao_kv.yml
+              vars:
+                openbao_kv_path: kargo/github-app
+                openbao_kv_data:
+                  privateKey: "{{ lookup('community.general.passwordstore', 'taelron/github/kargo-key', returnall=true) }}"
+
+            - name: Kargo's AAP token
+              ansible.builtin.include_tasks: tasks/openbao_kv.yml
+              vars:
+                openbao_kv_path: kargo/aap
+                openbao_kv_data:
+                  token: "{{ lookup('amazon.aws.ssm_parameter', core_secrets_prefix ~ '/aap/kargo-token', region=core_secrets_region) }}"
+
             - name: Hubble UI's oauth2-proxy cookie secret, generated once
               ansible.builtin.include_tasks: tasks/openbao_kv.yml
               vars:
