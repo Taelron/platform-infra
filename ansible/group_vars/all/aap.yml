@@ -89,8 +89,8 @@ aap_config_playbooks:
   - health
 
 # Launched by Kargo in a promotion (GitOps with Argo CD and Kargo, pattern 3,
-# step 3): "stage: apply", which asks for stage_apply_name and
-# stage_apply_commit at launch.
+# step 3): "stage: apply", whose survey takes only stage_apply_name (test or
+# demo) and stage_apply_commit. Kargo's AAP account may execute only it.
 aap_config_stage_playbook: stage_apply
 
 # Sign-in through the platform Keycloak (playbooks/aap_config.yml): the

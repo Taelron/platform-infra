@@ -24,7 +24,6 @@
   hosts: host
   become: true
   vars:
-    stage_apply_stages: [test, demo]
     stage_apply_file: /root/stage-{{ stage_apply_name }}-{{ stage_apply_commit[:12] }}.yaml
     stage_apply_kubectl: /usr/local/bin/k3s kubectl
     stage_apply_kubeconfig: /root/kubeconfig-{{ stage_apply_name }}
@@ -36,9 +35,29 @@
     - name: Refuse anything but a stage and a full commit
       ansible.builtin.assert:
         that:
-          - stage_apply_name in stage_apply_stages
+          - stage_apply_name in ['test', 'demo']
           - stage_apply_commit is match('^[0-9a-f]{40}$')
         fail_msg: stage_apply_name must be test or demo, stage_apply_commit a full commit.
+        quiet: true
+
+    # raw.githubusercontent.com also serves commits of forks under this
+    # repository's name: only a commit on the stage branch (what Kargo
+    # wrote) or on main (reviewed) is applied.
+    - name: Check the commit is on stage/{{ stage_apply_name }} or on main
+      ansible.builtin.uri:
+        url: https://api.github.com/repos/Taelron/platform-gitops/compare/{{ stage_apply_commit }}...{{ item }}
+        headers: {Accept: application/vnd.github+json}
+        status_code: [200, 404, 422]
+      loop: ["stage/{{ stage_apply_name }}", main]
+      register: stage_apply_compare
+      check_mode: false
+
+    - name: Refuse a commit on neither
+      ansible.builtin.assert:
+        that: >-
+          stage_apply_compare.results | selectattr('status', 'equalto', 200)
+          | map(attribute='json.status') | select('in', ['identical', 'behind']) | list | length > 0
+        fail_msg: "{{ stage_apply_commit }} is on neither stage/{{ stage_apply_name }} nor main."
         quiet: true
 
     - name: Fetch the cluster definition at that commit
@@ -83,17 +102,19 @@
       # In check mode the file above is not fetched.
       ignore_errors: "{{ ansible_check_mode }}"
 
-    - name: Refuse a definition outside the stage's namespace
-      ansible.builtin.command: >-
-        {{ stage_apply_kubectl }} apply --dry-run=client -f {{ stage_apply_file }}
-        -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'
-      register: stage_apply_namespaces
-      changed_when: false
-      check_mode: false
-      ignore_errors: "{{ ansible_check_mode }}"
-      failed_when: >-
-        stage_apply_namespaces.rc != 0 or
-        (stage_apply_namespaces.stdout_lines | unique) != [stage_apply_name]
+    - name: Refuse anything but the stage's Cluster API objects, in its namespace
+      ansible.builtin.assert:
+        that:
+          - stage_apply_objects | map(attribute='kind') | reject('in', stage_apply_kinds) | list | length == 0
+          - stage_apply_objects | map(attribute='metadata.namespace') | unique | list == [stage_apply_name]
+        fail_msg: >-
+          clusters/{{ stage_apply_name }} may hold only {{ stage_apply_kinds | join(', ') }},
+          in namespace {{ stage_apply_name }}.
+        quiet: true
+      vars:
+        stage_apply_kinds: [Cluster, LibvirtCluster, LibvirtMachineTemplate, RKE2ControlPlane]
+        stage_apply_objects: "{{ stage_apply_definition.content | b64decode | from_yaml_all | select | list }}"
+      when: not ansible_check_mode
 
     - name: Apply it to mgmt
       ansible.builtin.command: "{{ stage_apply_kubectl }} apply -f {{ stage_apply_file }}"
