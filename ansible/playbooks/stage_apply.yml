@@ -221,12 +221,14 @@
                 namespace: argocd
                 labels: {argocd.argoproj.io/secret-type: cluster}
               type: Opaque
-              stringData:
-                name: "{{ stage_apply_name }}"
-                server: https://{{ clusters[stage_apply_name].api }}:6443
+              # data, not stringData: Kubernetes does not keep stringData, so
+              # kubectl would report a change on every run.
+              data:
+                name: "{{ stage_apply_name | b64encode }}"
+                server: "{{ ('https://' ~ clusters[stage_apply_name].api ~ ':6443') | b64encode }}"
                 config: >-
                   {{ {'bearerToken': token_data.token | b64decode,
-                      'tlsClientConfig': {'caData': token_data['ca.crt']}} | to_json }}
+                      'tlsClientConfig': {'caData': token_data['ca.crt']}} | to_json | b64encode }}
           register: stage_apply_argocd
           changed_when: stage_apply_argocd.stdout is not search(' unchanged$')
           no_log: true
