@@ -17,6 +17,10 @@ kvm_pools:
     path: /var/lib/libvirt/images/base
   - name: shared
     path: /var/lib/libvirt/images/shared
+  - name: test
+    path: /var/lib/libvirt/images/test
+  - name: demo
+    path: /var/lib/libvirt/images/demo
 
 # CAPLV signs in to libvirt over SSH (qemu+libssh) as this user, from the mgmt
 # cluster's pods only (flow 22, sshd AllowUsers). Its key pair is made on the

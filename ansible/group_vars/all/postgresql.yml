@@ -30,6 +30,9 @@ postgresql_databases:
   # OpenBao in shared keeps its storage here (TAE-139, 28 November 2026):
   # it survives node replacements and pgBackRest backs it up.
   - { name: openbao_shared, from: ["{{ clusters.shared.nodes }}"] }
+  # test's and demo's OpenBao, same model (decision 23, 6 December 2026).
+  - { name: openbao_test, from: ["{{ clusters.test.nodes }}"] }
+  - { name: openbao_demo, from: ["{{ clusters.demo.nodes }}"] }
   - { name: fleetdesk_test, from: ["{{ clusters.test.nodes }}"] }
   - { name: fleetdesk_demo, from: ["{{ clusters.demo.nodes }}"] }
 
