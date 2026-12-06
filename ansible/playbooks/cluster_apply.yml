@@ -1,8 +1,8 @@
 ---
 # Applies a cluster's definition from platform-gitops (clusters/<name>/) to the
-# mgmt cluster, at the commit pinned in group_vars (cluster_api.yml). Used once
-# for shared (Platform Design Decisions 6); Argo CD, which runs in shared,
-# applies test and demo and takes shared over.
+# mgmt cluster, at the commit pinned in group_vars (cluster_api.yml). Used for
+# shared only (Platform Design Decisions 6). test and demo come through their
+# Kargo stages: playbooks/stage_apply.yml (TAE-139, 6 December 2026).
 #
 #   .venv/bin/ansible-playbook playbooks/cluster_apply.yml -e cluster_apply_name=shared
 #

@@ -88,6 +88,11 @@ aap_config_playbooks:
   - cluster_secrets
   - health
 
+# Launched by Kargo in a promotion (GitOps with Argo CD and Kargo, pattern 3,
+# step 3): "stage: apply", which asks for stage_apply_name and
+# stage_apply_commit at launch.
+aap_config_stage_playbook: stage_apply
+
 # Sign-in through the platform Keycloak (playbooks/aap_config.yml): the
 # gateway authenticator, its callback /api/gateway/social/complete/keycloak/.
 aap_config_keycloak_authenticator: Keycloak

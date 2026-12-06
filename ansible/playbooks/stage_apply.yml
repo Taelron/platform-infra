@@ -1,0 +1,182 @@
+---
+# A Kargo stage's own part of a promotion (GitOps with Argo CD and Kargo,
+# pattern 3, step 3; TAE-139, Implementation Plan revision 1): the stage's
+# cluster from the commit Kargo wrote to its stage branch, applied to mgmt.
+# What test and demo share on the host (pools, databases, flows) comes from
+# main through the host roles, never from here (PO decision of 6 December
+# 2026).
+#
+# Run by AAP's job template "stage: apply", launched by Kargo with
+#   stage_apply_name:   test or demo
+#   stage_apply_commit: the stage branch's commit (40 hex characters)
+# or by hand from the RHEL box:
+#   AWS_PROFILE=platform .venv/bin/ansible-playbook playbooks/stage_apply.yml \
+#     -e stage_apply_name=test -e stage_apply_commit=<sha>
+#
+# 1. clusters/<stage>/cluster.yaml at that commit, checked, applied to mgmt;
+#    Cluster API (CAPRKE2, CAPLV) builds or upgrades the cluster.
+# 2. Waits until the cluster is Available.
+# 3. The Secrets its OpenBao needs to start (tasks/cluster_secrets.yml).
+# 4. Registers it in Argo CD in shared: a ServiceAccount argocd-manager in the
+#    stage cluster, and Argo CD's cluster Secret with its token. Argo CD
+#    reaches the stage's API through flow 4.
+- name: A stage's cluster, from its stage branch
+  hosts: host
+  become: true
+  vars:
+    stage_apply_stages: [test, demo]
+    stage_apply_file: /root/stage-{{ stage_apply_name }}-{{ stage_apply_commit[:12] }}.yaml
+    stage_apply_kubectl: /usr/local/bin/k3s kubectl
+    stage_apply_kubeconfig: /root/kubeconfig-{{ stage_apply_name }}
+    stage_apply_shared_kubeconfig: /root/kubeconfig-shared-stage-apply
+    # Cluster API builds a new cluster in about 10 minutes; an upgrade rolls
+    # one node at a time.
+    stage_apply_timeout: 40m
+  tasks:
+    - name: Refuse anything but a stage and a full commit
+      ansible.builtin.assert:
+        that:
+          - stage_apply_name in stage_apply_stages
+          - stage_apply_commit is match('^[0-9a-f]{40}$')
+        fail_msg: stage_apply_name must be test or demo, stage_apply_commit a full commit.
+        quiet: true
+
+    - name: Fetch the cluster definition at that commit
+      ansible.builtin.get_url:
+        url: "{{ cluster_apply_repository }}/{{ stage_apply_commit }}/clusters/{{ stage_apply_name }}/cluster.yaml"
+        dest: "{{ stage_apply_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Check it against the cluster's CRDs
+      ansible.builtin.command: "{{ stage_apply_kubectl }} apply --dry-run=server -f {{ stage_apply_file }}"
+      changed_when: false
+      check_mode: false
+      # In check mode the file above is not fetched.
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Refuse a definition outside the stage's namespace
+      ansible.builtin.command: >-
+        {{ stage_apply_kubectl }} apply --dry-run=client -f {{ stage_apply_file }}
+        -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'
+      register: stage_apply_namespaces
+      changed_when: false
+      check_mode: false
+      ignore_errors: "{{ ansible_check_mode }}"
+      failed_when: >-
+        stage_apply_namespaces.rc != 0 or
+        (stage_apply_namespaces.stdout_lines | unique) != [stage_apply_name]
+
+    - name: Apply it to mgmt
+      ansible.builtin.command: "{{ stage_apply_kubectl }} apply -f {{ stage_apply_file }}"
+      register: stage_apply_result
+      changed_when: stage_apply_result.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+      when: not ansible_check_mode
+
+    - name: Remove the fetched definition
+      ansible.builtin.file:
+        path: "{{ stage_apply_file }}"
+        state: absent
+
+    - name: Wait until the cluster is Available
+      ansible.builtin.command: >-
+        {{ stage_apply_kubectl }} -n {{ stage_apply_name }} wait cluster/{{ stage_apply_name }}
+        --for=condition=Available --timeout={{ stage_apply_timeout }}
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: The Secrets its OpenBao needs to start
+      ansible.builtin.include_tasks: tasks/cluster_secrets.yml
+      vars:
+        cluster_secrets_name: "{{ stage_apply_name }}"
+      when: not ansible_check_mode
+
+    - name: Register the cluster in Argo CD
+      when: not ansible_check_mode
+      block:
+        - name: Write the stage's and shared's kubeconfigs from mgmt
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            {{ stage_apply_kubectl }} -n {{ item.ns }} get secret {{ item.ns }}-kubeconfig
+            -o jsonpath='{.data.value}' | base64 -d > {{ item.file }}
+            && chmod 0600 {{ item.file }}
+          args:
+            executable: /bin/bash
+          loop:
+            - {ns: "{{ stage_apply_name }}", file: "{{ stage_apply_kubeconfig }}"}
+            - {ns: shared, file: "{{ stage_apply_shared_kubeconfig }}"}
+          loop_control:
+            label: "{{ item.ns }}"
+          changed_when: false
+          no_log: true
+
+        - name: Argo CD's ServiceAccount in the stage cluster
+          ansible.builtin.command:
+            cmd: "{{ stage_apply_kubectl }} --kubeconfig {{ stage_apply_kubeconfig }} apply -f -"
+            stdin: "{{ objects | map('to_json') | join('\n---\n') }}"
+          vars:
+            objects:
+              - apiVersion: v1
+                kind: ServiceAccount
+                metadata: {name: argocd-manager, namespace: kube-system}
+              - apiVersion: rbac.authorization.k8s.io/v1
+                kind: ClusterRoleBinding
+                metadata: {name: argocd-manager}
+                roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+                subjects:
+                  - {kind: ServiceAccount, name: argocd-manager, namespace: kube-system}
+              - apiVersion: v1
+                kind: Secret
+                metadata:
+                  name: argocd-manager-token
+                  namespace: kube-system
+                  annotations: {kubernetes.io/service-account.name: argocd-manager}
+                type: kubernetes.io/service-account-token
+          register: stage_apply_sa
+          changed_when: stage_apply_sa.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+        - name: Read its token and the cluster's CA, once the token is issued
+          ansible.builtin.command: >-
+            {{ stage_apply_kubectl }} --kubeconfig {{ stage_apply_kubeconfig }}
+            -n kube-system get secret argocd-manager-token -o json
+          register: stage_apply_token
+          changed_when: false
+          until: (stage_apply_token.stdout | from_json).data.token is defined
+          retries: 10
+          delay: 3
+          no_log: true
+
+        - name: Argo CD's cluster Secret in shared
+          ansible.builtin.command:
+            cmd: "{{ stage_apply_kubectl }} --kubeconfig {{ stage_apply_shared_kubeconfig }} apply -f -"
+            stdin: "{{ object | to_json }}"
+          vars:
+            token_data: "{{ (stage_apply_token.stdout | from_json).data }}"
+            object:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: cluster-{{ stage_apply_name }}
+                namespace: argocd
+                labels: {argocd.argoproj.io/secret-type: cluster}
+              type: Opaque
+              stringData:
+                name: "{{ stage_apply_name }}"
+                server: https://{{ clusters[stage_apply_name].api }}:6443
+                config: >-
+                  {{ {'bearerToken': token_data.token | b64decode,
+                      'tlsClientConfig': {'caData': token_data['ca.crt']}} | to_json }}
+          register: stage_apply_argocd
+          changed_when: stage_apply_argocd.stdout is not search(' unchanged$')
+          no_log: true
+
+      always:
+        - name: Remove the kubeconfigs
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ stage_apply_kubeconfig }}"
+            - "{{ stage_apply_shared_kubeconfig }}"
+            - /root/kubeconfig-{{ stage_apply_name }}

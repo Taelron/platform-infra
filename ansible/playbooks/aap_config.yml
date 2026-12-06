@@ -156,6 +156,19 @@
             job_type: run
           loop: "{{ aap_config_playbooks }}"
 
+        - name: The stage job template, launched by Kargo with its variables
+          ansible.controller.job_template:
+            name: "stage: apply"
+            organization: "{{ aap_config_organization }}"
+            project: "{{ aap_config_project }}"
+            playbook: ansible/playbooks/{{ aap_config_stage_playbook }}.yml
+            inventory: "{{ aap_config_inventory }}"
+            credentials: ["{{ aap_config_machine_credential }}"]
+            execution_environment: "{{ aap_config_ee_name }}"
+            become_enabled: true
+            job_type: run
+            ask_variables_on_launch: true
+
         # Sign-in through the platform Keycloak, realm platform (decision 5).
         # Only platform-admins (superuser) and platform-viewers (Platform
         # Auditor, read-only: decision 4) may sign in; a map's grant is
