@@ -52,11 +52,14 @@
       register: stage_apply_compare
       check_mode: false
 
+    # compare/<commit>...<branch>: "identical" or "ahead" with nothing
+    # behind means the commit is the branch or one of its ancestors.
     - name: Refuse a commit on neither
       ansible.builtin.assert:
         that: >-
           stage_apply_compare.results | selectattr('status', 'equalto', 200)
-          | map(attribute='json.status') | select('in', ['identical', 'behind']) | list | length > 0
+          | selectattr('json.status', 'in', ['identical', 'ahead'])
+          | selectattr('json.behind_by', 'equalto', 0) | list | length > 0
         fail_msg: "{{ stage_apply_commit }} is on neither stage/{{ stage_apply_name }} nor main."
         quiet: true
 
@@ -95,26 +98,35 @@
               | selectattr('kind', 'equalto', 'RKE2ControlPlane') | first).spec.version }}
       when: not ansible_check_mode
 
+    - name: Refuse anything but the stage's Cluster API objects, in its namespace
+      ansible.builtin.assert:
+        that:
+          - stage_apply_types | reject('in', stage_apply_allowed) | list | length == 0
+          - stage_apply_objects | map(attribute='metadata.namespace') | unique | list == [stage_apply_name]
+        fail_msg: >-
+          clusters/{{ stage_apply_name }} may hold only {{ stage_apply_allowed | join(', ') }},
+          in namespace {{ stage_apply_name }}; it holds {{ stage_apply_types | join(', ') }}.
+        quiet: true
+      vars:
+        # Group, version and kind: other groups have kinds of the same name
+        # (provisioning.cattle.io has a namespaced Cluster).
+        stage_apply_allowed:
+          - cluster.x-k8s.io/v1beta2 Cluster
+          - infrastructure.cluster.x-k8s.io/v1beta2 LibvirtCluster
+          - infrastructure.cluster.x-k8s.io/v1beta2 LibvirtMachineTemplate
+          - controlplane.cluster.x-k8s.io/v1beta2 RKE2ControlPlane
+        stage_apply_objects: "{{ stage_apply_definition.content | b64decode | from_yaml_all | select | list }}"
+        stage_apply_types: >-
+          {{ stage_apply_objects | map(attribute='apiVersion')
+             | zip(stage_apply_objects | map(attribute='kind')) | map('join', ' ') | list }}
+      when: not ansible_check_mode
+
     - name: Check it against the cluster's CRDs
       ansible.builtin.command: "{{ stage_apply_kubectl }} apply --dry-run=server -f {{ stage_apply_file }}"
       changed_when: false
       check_mode: false
       # In check mode the file above is not fetched.
       ignore_errors: "{{ ansible_check_mode }}"
-
-    - name: Refuse anything but the stage's Cluster API objects, in its namespace
-      ansible.builtin.assert:
-        that:
-          - stage_apply_objects | map(attribute='kind') | reject('in', stage_apply_kinds) | list | length == 0
-          - stage_apply_objects | map(attribute='metadata.namespace') | unique | list == [stage_apply_name]
-        fail_msg: >-
-          clusters/{{ stage_apply_name }} may hold only {{ stage_apply_kinds | join(', ') }},
-          in namespace {{ stage_apply_name }}.
-        quiet: true
-      vars:
-        stage_apply_kinds: [Cluster, LibvirtCluster, LibvirtMachineTemplate, RKE2ControlPlane]
-        stage_apply_objects: "{{ stage_apply_definition.content | b64decode | from_yaml_all | select | list }}"
-      when: not ansible_check_mode
 
     - name: Apply it to mgmt
       ansible.builtin.command: "{{ stage_apply_kubectl }} apply -f {{ stage_apply_file }}"
