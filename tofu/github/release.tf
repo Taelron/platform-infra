@@ -1,19 +1,13 @@
-# Platform releases in platform-gitops (TAE-139, PO decision of 6 December
+# Platform releases in platform-gitops (TAE-139, PO decisions of 6 December
 # 2026): when a pull request adding platform/releases/<YYYY.M.N>.yaml is
-# merged, the workflow release-tag.yml tags platform-<YYYY.M.N> on main.
+# merged, the workflow release-tag.yml tags platform-<YYYY.M.N> on main and
+# creates its GitHub Release.
 #
-# Its job runs in environment "release", which only main may use; the
-# environment's secret RELEASE_TAG_KEY is the private half of this deploy key
-# (pass taelron/github/release-tag-key), written by Gaetan with gh, never
-# through OpenTofu (it would land in the state). Only this key may create
-# release tags (rulesets.tf).
-
-resource "github_repository_deploy_key" "release_tags" {
-  repository = github_repository.platform["platform-gitops"].name
-  title      = "platform release tags (release-tag.yml, environment release)"
-  key        = file("${path.module}/keys/platform-gitops-release-tags.pub")
-  read_only  = false
-}
+# Its job runs in environment "release", which only main may use. The
+# environment's secret KARGO_APP_KEY is the private key of the GitHub App
+# taelron-kargo (pass taelron/github/kargo-key), written by Gaetan with gh,
+# never through OpenTofu (it would land in the state). Only that app may
+# create release tags (rulesets.tf).
 
 resource "github_repository_environment" "release" {
   repository          = github_repository.platform["platform-gitops"].name

@@ -19,12 +19,12 @@ The GitHub settings the platform relies on, in the organisation `Taelron`:
   `taelron-kargo` create or push a stage branch; `stage-branches-no-rewrite`
   forbids force pushes and deletion to everyone, Kargo included;
 - platform release tags `platform-*` in `platform-gitops` (TAE-139):
-  `release-tags-deploy-key-only` lets only the release deploy key create one;
-  `release-tags-immutable` forbids moving or deleting one, to everyone. The
-  key (`release.tf`) is used only by `release-tag.yml`, in environment
-  `release`, which only `main` may use; its private half is the environment
-  secret `RELEASE_TAG_KEY` (from `pass` `taelron/github/release-tag-key`),
-  set by Gaetan with `gh`, never through OpenTofu;
+  `release-tags-kargo-only` lets only the GitHub App `taelron-kargo` create
+  one; `release-tags-immutable` forbids moving or deleting one, to everyone.
+  The app tags from `release-tag.yml`, in environment `release`, which only
+  `main` may use; its key there is the environment secret `KARGO_APP_KEY`
+  (from `pass` `taelron/github/kargo-key`), set by Gaetan with `gh`, never
+  through OpenTofu;
 - the environment `aws-apply` on `platform-infra`: deployments from `main` only,
   approved by Gaetan, admins cannot bypass it. The apply role in AWS trusts only
   this environment;

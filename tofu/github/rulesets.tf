@@ -125,19 +125,18 @@ resource "github_repository_ruleset" "stage_branches_no_rewrite" {
   }
 }
 
-# Platform release tags in platform-gitops (TAE-139, PO decision of
+# Platform release tags in platform-gitops (TAE-139, PO decisions of
 # 6 December 2026): a tag platform-<YYYY.M.N> is what Kargo's Warehouse
-# platform delivers to test, then demo. Only the release deploy key creates
-# one (release.tf), from the workflow job in environment release, which runs
-# on main only; no one, that key included, moves or deletes one.
+# platform delivers to test, then demo. Only the GitHub App taelron-kargo
+# creates one, through the workflow job in environment release, which runs on
+# main only (release.tf); no one, the app included, moves or deletes one.
 #
-# Not the GitHub Actions app as bypass: any workflow token, from any branch,
-# would then create release tags (a bypass is per actor, never per workflow
-# or branch). A DeployKey bypass covers every deploy key of the repository:
-# platform-gitops holds this one only.
+# Not GitHub Actions as bypass: any workflow token, from any branch, would
+# then create release tags (a bypass is per actor, never per workflow or
+# branch). Not a deploy key: deploy keys are disabled in the organisation.
 resource "github_repository_ruleset" "release_tags_create" {
   repository  = github_repository.platform["platform-gitops"].name
-  name        = "release-tags-deploy-key-only"
+  name        = "release-tags-kargo-only"
   target      = "tag"
   enforcement = "active"
 
@@ -149,7 +148,8 @@ resource "github_repository_ruleset" "release_tags_create" {
   }
 
   bypass_actors {
-    actor_type  = "DeployKey"
+    actor_type  = "Integration"
+    actor_id    = local.kargo_app_id
     bypass_mode = "always"
   }
 
