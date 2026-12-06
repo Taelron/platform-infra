@@ -5,7 +5,8 @@
 # M5 (decided 17 November 2026, TAE-139): k3s, PostgreSQL and Garage are
 # recreated smaller (a gp3 volume never shrinks), and the shared cluster's
 # volume is added. The test and demo volumes follow (TAE-139, 6 December),
-# without daily snapshots: their clusters are rebuilt from Git.
+# 40 GB like shared (one VM each, no application data on its disk), without
+# daily snapshots: their clusters are rebuilt from Git.
 #
 # The M3 k3s, PostgreSQL and Garage volumes are deleted (TAE-139, step 1 check,
 # decision 1) now that PostgreSQL is restored from pgBackRest on the new
@@ -24,8 +25,8 @@ locals {
     postgresql = { size = 20, device = "/dev/sdk", backup = true }
     garage     = { size = 50, device = "/dev/sdl", backup = true }
     shared     = { size = 40, device = "/dev/sdm", backup = true }
-    test       = { size = 100, device = "/dev/sdn", backup = false }
-    demo       = { size = 100, device = "/dev/sdo", backup = false }
+    test       = { size = 40, device = "/dev/sdn", backup = false }
+    demo       = { size = 40, device = "/dev/sdo", backup = false }
   }
 }
 
