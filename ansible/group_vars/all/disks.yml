@@ -22,3 +22,11 @@ data_volumes:
   - name: shared
     volume_id: vol-0f364e7c251f1c5ab
     mount: /var/lib/libvirt/images/shared
+  # The test and demo clusters' libvirt storage pools (role kvm), 40 GB each
+  # (TAE-139, 6 December).
+  - name: test
+    volume_id: vol-0357969d8a71b3e2e
+    mount: /var/lib/libvirt/images/test
+  - name: demo
+    volume_id: vol-0ea0332e481f034b7
+    mount: /var/lib/libvirt/images/demo

@@ -222,6 +222,14 @@ nft_flows:
     daddr: ["{{ host_vpc_address }}"]
     proto: tcp
     dport: [22]
+  - id: 25
+    why: shared's nodes (Kargo) launch and poll AAP jobs (TAE-139, 6 December)
+    chain: input
+    iif: [br-shared]
+    saddr: ["{{ clusters.shared.nodes }}"]
+    daddr: ["{{ aap_address }}"]
+    proto: tcp
+    dport: [9443]
 
 # Users that may open no IP connection from the host (output chain). caplv
 # must forward TCP in sshd for its Unix socket forward to be allowed; this
